@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { CheckCircle2, AlertCircle, X, LayoutDashboard, Egg, Wheat, TrendingUp, FileBarChart2, Layers, Boxes } from 'lucide-react';
 import { Header, HealthNotification } from './components/Header';
 import { Sidebar, NavTab } from './components/Sidebar';
@@ -203,6 +203,7 @@ export default function App() {
   const [recordModalType, setRecordModalType] = useState<'egg' | 'mortality' | 'feed' | null>(null);
   const [stockNavFocus, setStockNavFocus] = useState<{ head?: string; unit?: string } | null>(null);
   const [savedBanner, setSavedBanner] = useState<{ title: string; detail?: string } | null>(null);
+  const savedBannerTimerRef = useRef<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const reportError = (err: unknown, fallback: string) => {
@@ -214,13 +215,17 @@ export default function App() {
   };
 
   const triggerSavedRefresh = (detail?: string) => {
+    if (savedBannerTimerRef.current !== null) {
+      window.clearTimeout(savedBannerTimerRef.current);
+    }
     setSavedBanner({
       title: 'Record saved successfully',
-      detail: detail || 'Refreshing page to sync latest farm records...',
+      detail: detail || 'Saved to PostgreSQL database.',
     });
-    setTimeout(() => {
-      window.location.reload();
-    }, 900);
+    savedBannerTimerRef.current = window.setTimeout(() => {
+      setSavedBanner(null);
+      savedBannerTimerRef.current = null;
+    }, 2600);
   };
 
   const initialCanViewFinancials = currentUser ? getRolePermissions(currentUser.role).canViewFinancials : true;
@@ -987,7 +992,7 @@ export default function App() {
         return next;
       });
       triggerSavedRefresh(
-        `${finalEgg.totalEggs.toLocaleString()} eggs logged for ${finalEgg.flockName}. Refreshing page...`
+        `${finalEgg.totalEggs.toLocaleString()} eggs logged for ${finalEgg.flockName}.`
       );
     } catch (err) {
       reportError(err, 'Failed to save egg production record.');
@@ -1021,12 +1026,14 @@ export default function App() {
         ...newFeed,
         trackingId: Number(res?.data?.id) || newFeed.trackingId,
       };
-      const nextLogs = [canonicalFeed, ...consumptionLogs];
-      setConsumptionLogs(nextLogs);
-      try {
-        localStorage.setItem('greenova_feed_v4', JSON.stringify(nextLogs));
-      } catch {}
-      triggerSavedRefresh(`Feed & water record logged for ${newFeed.flockName}. Refreshing page...`);
+      setConsumptionLogs((prev) => {
+        const nextLogs = [canonicalFeed, ...prev];
+        try {
+          localStorage.setItem('greenova_feed_v4', JSON.stringify(nextLogs));
+        } catch {}
+        return nextLogs;
+      });
+      triggerSavedRefresh(`Feed & water record logged for ${newFeed.flockName}.`);
     } catch (err) {
       reportError(err, 'Failed to save daily feed consumption record.');
     }
@@ -1116,15 +1123,19 @@ export default function App() {
         ...newMort,
         id: res?.data?.clientId || (res?.data?.id ? String(res.data.id) : newMort.id),
       };
-      const updatedMortLogs = [canonicalMort, ...mortalityLogs];
-      setMortalityLogs(updatedMortLogs);
+      setMortalityLogs((prev) => {
+        const updatedMortLogs = [canonicalMort, ...prev];
+        try {
+          localStorage.setItem('greenova_mortality_v2', JSON.stringify(updatedMortLogs));
+        } catch {}
+        return updatedMortLogs;
+      });
       setFlocks(updatedFlocks);
       try {
-        localStorage.setItem('greenova_mortality_v2', JSON.stringify(updatedMortLogs));
         localStorage.setItem('greenova_flocks', JSON.stringify(updatedFlocks));
       } catch {}
 
-      triggerSavedRefresh(`Mortality record logged for ${newMort.flockName}. Refreshing page...`);
+      triggerSavedRefresh(`Mortality record logged for ${newMort.flockName}.`);
     } catch (err) {
       reportError(err, 'Failed to save mortality record.');
     }
@@ -1434,7 +1445,7 @@ export default function App() {
         isNew: true,
       });
       triggerSavedRefresh(
-        `${canonicalVaccine.vaccineName} scheduled for ${canonicalVaccine.flockName}. Refreshing page...`
+        `${canonicalVaccine.vaccineName} scheduled for ${canonicalVaccine.flockName}.`
       );
     } catch (err) {
       reportError(err, 'Failed to save vaccine schedule.');
@@ -1546,7 +1557,7 @@ export default function App() {
         } catch {}
       }
 
-      triggerSavedRefresh(`Flock "${flock.name}" added. Refreshing page...`);
+      triggerSavedRefresh(`Flock "${flock.name}" added.`);
     } catch (err) {
       reportError(err, 'Failed to create flock.');
     }
@@ -1731,15 +1742,27 @@ export default function App() {
         trackingId: canonicalTrackingId,
       };
       if (perms.canViewFinancials) {
-        const nextFinancials = [savedRecord, ...financials];
-        setFinancials(nextFinancials);
-        try {
-          localStorage.setItem('greenova_financials_v3', JSON.stringify(nextFinancials));
-        } catch {}
+        setFinancials((prev) => {
+          const filtered = prev.filter(
+            (f) =>
+              String(f.id) !== String(savedRecord.id) &&
+              (!canonicalTrackingId ||
+                !(f.type === savedRecord.type && Number(f.trackingId) === canonicalTrackingId))
+          );
+          const nextFinancials = [savedRecord, ...filtered].sort((a, b) => {
+            const cmp = String(b.date).localeCompare(String(a.date));
+            if (cmp !== 0) return cmp;
+            return (Number(b.trackingId) || 0) - (Number(a.trackingId) || 0);
+          });
+          try {
+            localStorage.setItem('greenova_financials_v3', JSON.stringify(nextFinancials));
+          } catch {}
+          return nextFinancials;
+        });
       }
 
       triggerSavedRefresh(
-        `${isExp ? 'Expense record' : 'Sale record'} (Rs. ${Number(record.amount).toLocaleString()}) saved. Refreshing page...`
+        `${isExp ? 'Expense record' : 'Sale record'} (Rs. ${Number(record.amount).toLocaleString()}) saved.`
       );
     } catch (err) {
       reportError(err, `Failed to save ${isExp ? 'expense' : 'sale'} record.`);
@@ -1814,11 +1837,13 @@ export default function App() {
         ...newSalary,
         id: res?.data?.clientId || (res?.data?.id ? String(res.data.id) : newSalary.id),
       };
-      const nextSalaries = [savedSalary, ...salaryDisbursals];
-      setSalaryDisbursals(nextSalaries);
-      try {
-        localStorage.setItem('greenova_salaries_v3', JSON.stringify(nextSalaries));
-      } catch {}
+      setSalaryDisbursals((prev) => {
+        const nextSalaries = [savedSalary, ...prev];
+        try {
+          localStorage.setItem('greenova_salaries_v3', JSON.stringify(nextSalaries));
+        } catch {}
+        return nextSalaries;
+      });
 
       if (res?.data?.updatedWorker) {
         const updatedWorker: Worker = res.data.updatedWorker;
@@ -1832,7 +1857,7 @@ export default function App() {
       }
 
       triggerSavedRefresh(
-        `Salary disbursal for ${newSalary.employeeName} saved. Refreshing page...`
+        `Salary disbursal for ${newSalary.employeeName} saved.`
       );
     } catch (err) {
       reportError(err, 'Failed to save salary disbursal.');
@@ -1867,11 +1892,13 @@ export default function App() {
         ...newAdvance,
         id: res?.data?.clientId || (res?.data?.id ? String(res.data.id) : newAdvance.id),
       };
-      const nextAdv = [savedAdv, ...advanceRecords];
-      setAdvanceRecords(nextAdv);
-      try {
-        localStorage.setItem('greenova_advances_v3', JSON.stringify(nextAdv));
-      } catch {}
+      setAdvanceRecords((prev) => {
+        const nextAdv = [savedAdv, ...prev];
+        try {
+          localStorage.setItem('greenova_advances_v3', JSON.stringify(nextAdv));
+        } catch {}
+        return nextAdv;
+      });
 
       if (res?.data?.updatedWorker) {
         const updatedWorker: Worker = res.data.updatedWorker;
@@ -1884,7 +1911,7 @@ export default function App() {
         });
       }
 
-      triggerSavedRefresh(`Advance record for ${newAdvance.employeeName} saved. Refreshing page...`);
+      triggerSavedRefresh(`Advance record for ${newAdvance.employeeName} saved.`);
     } catch (err) {
       reportError(err, 'Failed to save salary advance record.');
     }
@@ -1903,7 +1930,7 @@ export default function App() {
         } catch {}
         return next;
       });
-      triggerSavedRefresh(`Staff member "${newWorker.name}" added. Refreshing page...`);
+      triggerSavedRefresh(`Staff member "${newWorker.name}" added.`);
     } catch (err) {
       reportError(err, 'Failed to register staff member.');
     }
@@ -2068,12 +2095,14 @@ export default function App() {
         ...newFarm,
         id: res?.data?.id ? String(res.data.id) : newFarm.id,
       };
-      const nextFarms = [...farms, canonicalFarm];
-      setFarms(nextFarms);
-      try {
-        localStorage.setItem('greenova_farm_records', JSON.stringify(nextFarms));
-      } catch {}
-      triggerSavedRefresh(`Farm "${canonicalFarm.name}" added. Refreshing page...`);
+      setFarms((prev) => {
+        const nextFarms = [...prev, canonicalFarm];
+        try {
+          localStorage.setItem('greenova_farm_records', JSON.stringify(nextFarms));
+        } catch {}
+        return nextFarms;
+      });
+      triggerSavedRefresh(`Farm "${canonicalFarm.name}" added.`);
     } catch (err) {
       reportError(err, 'Failed to add farm record.');
     }
@@ -2642,26 +2671,26 @@ export default function App() {
         onNavigateTab={(tab) => handleNavigateTab(tab as any)}
       />
 
-      {/* Unified Record Saved Confirmation Overlay */}
+      {/* Non-blocking Record Saved Toast Notification */}
       {savedBanner && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl border border-emerald-200 shadow-2xl max-w-sm w-full p-6 text-center space-y-3 animate-in zoom-in-95 duration-150">
-            <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-            <h3 className="text-lg font-black text-slate-900 tracking-tight">
-              {savedBanner.title}
-            </h3>
-            {savedBanner.detail && (
-              <p className="text-xs font-medium text-slate-600 leading-relaxed">
-                {savedBanner.detail}
-              </p>
-            )}
-            <div className="pt-1 flex items-center justify-center gap-2 text-[11px] font-bold text-emerald-700">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-              <span>Refreshing page...</span>
-            </div>
+        <div className="fixed bottom-20 md:bottom-6 right-6 z-[100] max-w-sm bg-emerald-950 text-white px-4 py-3.5 rounded-2xl shadow-2xl border border-emerald-700/80 flex items-start gap-3 text-xs animate-in fade-in slide-in-from-bottom-3 duration-150">
+          <div className="w-8 h-8 bg-emerald-500/20 text-emerald-300 rounded-xl flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-5 h-5" />
           </div>
+          <div className="flex-1 min-w-0">
+            <div className="font-bold text-white">{savedBanner.title}</div>
+            {savedBanner.detail && (
+              <div className="text-emerald-200 mt-0.5 leading-relaxed">{savedBanner.detail}</div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSavedBanner(null)}
+            className="text-emerald-300 hover:text-white cursor-pointer p-0.5 shrink-0"
+            aria-label="Dismiss notification"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 

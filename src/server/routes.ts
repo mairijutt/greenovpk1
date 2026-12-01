@@ -56,6 +56,7 @@ import {
   deletePowerConsumption,
   reconcileFlockBirdHealth,
   StockLinkedExpenseError,
+  CreateOnlyConflictError,
 } from './supabaseSync.ts';
 
 export const apiRouter = Router();
@@ -66,7 +67,7 @@ const asyncHandler =
     Promise.resolve(fn(req as AuthenticatedRequest, res, next)).catch((err) => {
       console.error('API Error:', err);
       if (!res.headersSent) {
-        if (err instanceof StockLinkedExpenseError) {
+        if (err instanceof StockLinkedExpenseError || err instanceof CreateOnlyConflictError) {
           res.status(err.statusCode).json({
             message: err.message,
             code: err.code,
@@ -1087,13 +1088,7 @@ apiRouter.post(
     const payload = perms.canEdit
       ? rawBody
       : (({ id: _id, trackingId: _tid, ...rest }) => rest)(rawBody);
-    if (!perms.canEdit && payload.clientId) {
-      const existing = await pool.query('SELECT id FROM public."Expense" WHERE "clientId" = $1 LIMIT 1', [String(payload.clientId)]);
-      if (existing.rows.length > 0) {
-        return res.status(403).json({ message: 'Forbidden: Only Super Administrators can modify existing expense records.' });
-      }
-    }
-    const saved = await upsertExpense(payload);
+    const saved = await upsertExpense(payload, undefined, { createOnly: !perms.canEdit });
     res.json({ message: 'success', data: saved });
   })
 );
@@ -1264,13 +1259,7 @@ apiRouter.post(
     const payload = perms.canEdit
       ? rawBody
       : (({ id: _id, trackingId: _tid, ...rest }) => rest)(rawBody);
-    if (!perms.canEdit && payload.clientId) {
-      const existing = await pool.query('SELECT id FROM public."Sale" WHERE "clientId" = $1 LIMIT 1', [String(payload.clientId)]);
-      if (existing.rows.length > 0) {
-        return res.status(403).json({ message: 'Forbidden: Only Super Administrators can modify existing sale records.' });
-      }
-    }
-    const saved = await upsertSale(payload);
+    const saved = await upsertSale(payload, undefined, { createOnly: !perms.canEdit });
     res.json({ message: 'success', data: saved });
   })
 );

@@ -233,6 +233,15 @@ async function runInitialization(): Promise<void> {
     await setMeta('schema_migrated_v2');
   }
 
+  if (!(await hasMeta('perf_indexes_v1'))) {
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS "idx_expense_clientId" ON public."Expense" ("clientId");
+      CREATE INDEX IF NOT EXISTS "idx_sale_clientId" ON public."Sale" ("clientId");
+      CREATE INDEX IF NOT EXISTS "idx_stock_expenseId" ON public."Stock" ("expenseId");
+    `);
+    await setMeta('perf_indexes_v1');
+  }
+
   // 4. One-Time Idempotent Seeding (only when empty & not previously seeded)
   // 4a. Users
   if (!(await hasMeta('users_seeded_v1'))) {
@@ -812,6 +821,15 @@ export class StockLinkedExpenseError extends Error {
   }
 }
 
+export class CreateOnlyConflictError extends Error {
+  statusCode = 403;
+  code = 'FORBIDDEN';
+  constructor(message: string) {
+    super(message);
+    this.name = 'CreateOnlyConflictError';
+  }
+}
+
 function stockExpenseSignature(
   head?: string,
   flockId?: number | string,
@@ -864,26 +882,15 @@ function formatExpenseRow(r: any, linkedStock?: any) {
   };
 }
 
-async function findLinkedStockForExpense(idOrClient: number | string) {
-  const num = safePgInt(idOrClient);
-  const expRes =
-    num > 0
-      ? await pool.query('SELECT * FROM public."Expense" WHERE id = $1 OR "clientId" = $2 LIMIT 1', [
-          num,
-          String(idOrClient),
-        ])
-      : await pool.query('SELECT * FROM public."Expense" WHERE "clientId" = $1 LIMIT 1', [
-          String(idOrClient),
-        ]);
-  const exp = expRes.rows[0];
-  if (!exp) return { expense: null, stock: null };
+async function findLinkedStockForExpenseRow(exp: any) {
+  if (!exp) return null;
 
   const direct = await pool.query(
     'SELECT id, head::text AS head, "Type", quantity FROM public."Stock" WHERE "expenseId" = $1 LIMIT 1',
     [exp.id]
   );
   if (direct.rows[0]) {
-    return { expense: exp, stock: direct.rows[0] };
+    return direct.rows[0];
   }
 
   const sigMatch = await pool.query(
@@ -906,14 +913,31 @@ async function findLinkedStockForExpense(idOrClient: number | string) {
     ]
   );
   if (sigMatch.rows[0]) {
-    return { expense: exp, stock: sigMatch.rows[0] };
+    return sigMatch.rows[0];
   }
 
   if (String(exp.clientId || '').startsWith('exp-stk-')) {
-    return { expense: exp, stock: { id: exp.clientId, head: exp.head } };
+    return { id: exp.clientId, head: exp.head };
   }
 
-  return { expense: exp, stock: null };
+  return null;
+}
+
+async function findLinkedStockForExpense(idOrClient: number | string) {
+  const num = safePgInt(idOrClient);
+  const expRes =
+    num > 0
+      ? await pool.query('SELECT * FROM public."Expense" WHERE id = $1 OR "clientId" = $2 LIMIT 1', [
+          num,
+          String(idOrClient),
+        ])
+      : await pool.query('SELECT * FROM public."Expense" WHERE "clientId" = $1 LIMIT 1', [
+          String(idOrClient),
+        ]);
+  const exp = expRes.rows[0];
+  if (!exp) return { expense: null, stock: null };
+  const stock = await findLinkedStockForExpenseRow(exp);
+  return { expense: exp, stock };
 }
 
 export async function fetchAllExpenses() {
@@ -948,7 +972,11 @@ export async function fetchAllExpenses() {
   });
 }
 
-export async function upsertExpense(exp: any, explicitId?: number | string) {
+export async function upsertExpense(
+  exp: any,
+  explicitId?: number | string,
+  options?: { createOnly?: boolean }
+) {
   const clientId =
     exp.clientId ||
     (explicitId !== undefined && safePgInt(explicitId) === 0 ? String(explicitId) : null) ||
@@ -956,38 +984,41 @@ export async function upsertExpense(exp: any, explicitId?: number | string) {
 
   let targetId = explicitId !== undefined ? safePgInt(explicitId) : safePgInt(exp.trackingId ?? exp.id);
 
-  if (explicitId !== undefined || targetId > 0 || clientId) {
-    const checkKey = explicitId ?? (targetId > 0 ? targetId : clientId);
-    if (checkKey) {
-      const { stock } = await findLinkedStockForExpense(checkKey);
-      if (stock) {
-        throw new StockLinkedExpenseError(
-          "It's a stock record — you can't edit it in Expenses. You need to go to Stocks to edit it."
-        );
-      }
-    }
-  }
-
-  let prev: any = {};
-  if (!targetId && (clientId || explicitId)) {
+  let prev: any = null;
+  if (targetId > 0) {
+    const found = await pool.query('SELECT * FROM public."Expense" WHERE id = $1 LIMIT 1', [targetId]);
+    if (found.rows[0]) prev = found.rows[0];
+  } else if (clientId || explicitId) {
     const key = String(clientId || explicitId);
     const found = await pool.query('SELECT * FROM public."Expense" WHERE "clientId" = $1 LIMIT 1', [key]);
     if (found.rows[0]) {
       prev = found.rows[0];
       targetId = prev.id;
     }
-  } else if (targetId > 0) {
-    const found = await pool.query('SELECT * FROM public."Expense" WHERE id = $1 LIMIT 1', [targetId]);
-    if (found.rows[0]) prev = found.rows[0];
   }
 
-  const head = normalizeExpenseHead(exp.head || exp.expenseHead || exp.category || prev.head);
-  const fid = flockIdFromInput(exp.flockId ?? prev.flockId, exp.flockName);
-  const cost = Number(exp.expenseCost ?? exp.amount ?? exp.cost ?? prev.expense_cost ?? 0);
-  const rawDate = exp.expenseDate ?? exp.date ?? prev.expense_date;
+  if (prev) {
+    if (options?.createOnly) {
+      throw new CreateOnlyConflictError(
+        'Forbidden: Only Super Administrators can modify existing expense records.'
+      );
+    }
+    const linkedStock = await findLinkedStockForExpenseRow(prev);
+    if (linkedStock) {
+      throw new StockLinkedExpenseError(
+        "It's a stock record — you can't edit it in Expenses. You need to go to Stocks to edit it."
+      );
+    }
+  }
+  const prevData = prev || {};
+
+  const head = normalizeExpenseHead(exp.head || exp.expenseHead || exp.category || prevData.head);
+  const fid = flockIdFromInput(exp.flockId ?? prevData.flockId, exp.flockName);
+  const cost = Number(exp.expenseCost ?? exp.amount ?? exp.cost ?? prevData.expense_cost ?? 0);
+  const rawDate = exp.expenseDate ?? exp.date ?? prevData.expense_date;
   const dateIso = rawDate ? new Date(rawDate).toISOString() : new Date().toISOString();
-  const notes = exp.notes ?? exp.description ?? prev.notes ?? '';
-  const challanNo = String(exp.challanNo ?? exp.referenceNo ?? prev.challanNo ?? '0');
+  const notes = exp.notes ?? exp.description ?? prevData.notes ?? '';
+  const challanNo = String(exp.challanNo ?? exp.referenceNo ?? prevData.challanNo ?? '0');
 
   if (targetId > 0) {
     const res = await pool.query(
@@ -1004,7 +1035,7 @@ export async function upsertExpense(exp: any, explicitId?: number | string) {
          "clientId" = COALESCE(EXCLUDED."clientId", public."Expense"."clientId"),
          "updatedAt" = NOW()
        RETURNING *`,
-      [targetId, dateIso, cost, head, notes, exp.attachment || null, challanNo, fid, clientId || prev.clientId || null]
+      [targetId, dateIso, cost, head, notes, exp.attachment || null, challanNo, fid, clientId || prevData.clientId || null]
     );
     await alignSequence('Expense');
     return res.rows[0];
@@ -1099,7 +1130,11 @@ export async function fetchAllSales() {
   });
 }
 
-export async function upsertSale(sale: any, explicitId?: number | string) {
+export async function upsertSale(
+  sale: any,
+  explicitId?: number | string,
+  options?: { createOnly?: boolean }
+) {
   const clientId =
     sale.clientId ||
     (explicitId !== undefined && safePgInt(explicitId) === 0 ? String(explicitId) : null) ||
@@ -1112,12 +1147,24 @@ export async function upsertSale(sale: any, explicitId?: number | string) {
     const key = String(clientId || explicitId);
     const found = await pool.query('SELECT * FROM public."Sale" WHERE "clientId" = $1 LIMIT 1', [key]);
     if (found.rows[0]) {
+      if (options?.createOnly) {
+        throw new CreateOnlyConflictError(
+          'Forbidden: Only Super Administrators can modify existing sale records.'
+        );
+      }
       prev = found.rows[0];
       targetId = prev.id;
     }
   } else if (targetId > 0) {
     const found = await pool.query('SELECT * FROM public."Sale" WHERE id = $1 LIMIT 1', [targetId]);
-    if (found.rows[0]) prev = found.rows[0];
+    if (found.rows[0]) {
+      if (options?.createOnly) {
+        throw new CreateOnlyConflictError(
+          'Forbidden: Only Super Administrators can modify existing sale records.'
+        );
+      }
+      prev = found.rows[0];
+    }
   }
 
   const head = normalizeSaleHeadForDb(sale.head || sale.saleHead || sale.category || prev.head);
