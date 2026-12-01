@@ -23,7 +23,7 @@ interface StatCardProps {
   href?: string;
   target?: string;
   linkLabel?: string;
-  onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
+  onClick?: (e: React.MouseEvent<any>) => void;
   className?: string;
 }
 
@@ -68,6 +68,7 @@ export const StatCard: React.FC<StatCardProps> = ({
   className = '',
 }) => {
   const iconStyle = colorMap[color] || colorMap.emerald;
+  const isInteractive = Boolean(href || onClick);
 
   const content = (
     <>
@@ -120,8 +121,8 @@ export const StatCard: React.FC<StatCardProps> = ({
         )}
       </div>
 
-      {href && (
-        <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-bold text-slate-500 group-hover:text-emerald-700 transition-colors">
+      {isInteractive && (href || linkLabel) && (
+        <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-bold text-slate-500 group-hover:text-emerald-700 transition-colors w-full">
           <span>{linkLabel || 'Open Page'}</span>
           <ExternalLink className="w-3.5 h-3.5 opacity-70 group-hover:translate-x-0.5 transition-transform" />
         </div>
@@ -140,6 +141,18 @@ export const StatCard: React.FC<StatCardProps> = ({
       >
         {content}
       </a>
+    );
+  }
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`bg-white rounded-xl p-5 border border-slate-200 shadow-xs hover:border-emerald-400 hover:shadow-md hover:-translate-y-0.5 transition-all cursor-pointer flex flex-col justify-between text-left w-full group ${className}`}
+      >
+        {content}
+      </button>
     );
   }
 

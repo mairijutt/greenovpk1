@@ -141,6 +141,7 @@ export interface FinancialRecord {
   looseEggs?: number;
   bankId?: string;
   bankName?: string;
+  isGift?: boolean;
   isStockLinked?: boolean;
   linkedStockId?: number | string;
   linkedStockHead?: string;

@@ -1251,14 +1251,44 @@ apiRouter.post(
       return res.status(403).json({ message: 'Forbidden: You do not have permission to record sales.' });
     }
     const rawBody = req.body || {};
+    const isGift =
+      Boolean(rawBody.isGift) ||
+      String(rawBody.paymentMethod || '').toLowerCase() === 'gift';
+    const itemsSold = Number(rawBody.itemsSold ?? rawBody.quantity ?? 0);
     const amt = Number(rawBody.totalAmount ?? rawBody.amount ?? 0);
-    if (!Number.isFinite(amt) || amt <= 0) {
+
+    if (isGift) {
+      if (!Number.isFinite(itemsSold) || itemsSold <= 0) {
+        return res.status(400).json({ message: 'Please enter gifted egg quantity greater than 0.' });
+      }
+      if (!String(rawBody.partyName || '').trim()) {
+        return res.status(400).json({ message: 'Person / recipient name is required for gift eggs.' });
+      }
+    } else if (!Number.isFinite(amt) || amt <= 0) {
       return res.status(400).json({ message: 'Total sale amount must be greater than 0.' });
     }
+
+    const normalizedBody = isGift
+      ? {
+          ...rawBody,
+          isGift: true,
+          head: 'EGG',
+          amount: 0,
+          totalAmount: 0,
+          rate: 0,
+          unitPrice: 0,
+          cashPayment: 0,
+          onlinePayment: 0,
+          paymentMethod: 'Gift',
+          challanNo: rawBody.challanNo || rawBody.referenceNo || 'GIFT',
+          vehicleNumber: rawBody.vehicleNumber || 'Gift / F.O.C',
+        }
+      : rawBody;
+
     // Non-Super-Admin accounts can strictly create new sale vouchers only (no overwriting existing IDs)
     const payload = perms.canEdit
-      ? rawBody
-      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(rawBody);
+      ? normalizedBody
+      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(normalizedBody);
     const saved = await upsertSale(payload, undefined, { createOnly: !perms.canEdit });
     res.json({ message: 'success', data: saved });
   })
@@ -1268,7 +1298,42 @@ apiRouter.put(
   ['/sale/:id', '/sales/:id'],
   requireSuperAdmin,
   asyncHandler(async (req, res) => {
-    const saved = await upsertSale(req.body || {}, req.params.id);
+    const rawBody = req.body || {};
+    const isGift =
+      Boolean(rawBody.isGift) ||
+      String(rawBody.paymentMethod || '').toLowerCase() === 'gift';
+    const itemsSold = Number(rawBody.itemsSold ?? rawBody.quantity ?? 0);
+    const amt = Number(rawBody.totalAmount ?? rawBody.amount ?? 0);
+
+    if (isGift) {
+      if (!Number.isFinite(itemsSold) || itemsSold <= 0) {
+        return res.status(400).json({ message: 'Please enter gifted egg quantity greater than 0.' });
+      }
+      if (!String(rawBody.partyName || '').trim()) {
+        return res.status(400).json({ message: 'Person / recipient name is required for gift eggs.' });
+      }
+    } else if (!Number.isFinite(amt) || amt <= 0) {
+      return res.status(400).json({ message: 'Total sale amount must be greater than 0.' });
+    }
+
+    const normalizedBody = isGift
+      ? {
+          ...rawBody,
+          isGift: true,
+          head: 'EGG',
+          amount: 0,
+          totalAmount: 0,
+          rate: 0,
+          unitPrice: 0,
+          cashPayment: 0,
+          onlinePayment: 0,
+          paymentMethod: 'Gift',
+          challanNo: rawBody.challanNo || rawBody.referenceNo || 'GIFT',
+          vehicleNumber: rawBody.vehicleNumber || 'Gift / F.O.C',
+        }
+      : rawBody;
+
+    const saved = await upsertSale(normalizedBody, req.params.id);
     res.json({ message: 'success', data: saved });
   })
 );

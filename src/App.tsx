@@ -799,43 +799,52 @@ export default function App() {
         const mappedSales: FinancialRecord[] = salesItems.map((s: any) => {
           const fid = Number(s.flockId) || 8;
           const dateStr = String(s.saleDate || s.date).split('T')[0];
-          const cashAmt = Number(s.cashPayment || 0);
-          const onlineAmt = Number(s.onlinePayment || 0);
+          const amt = Number(s.totalAmount ?? s.amount ?? 0);
+          const qty = Number(s.itemsSold ?? s.quantity ?? 0);
+          const headVal = s.head || 'EGG';
+          const isGift = Boolean(s.isGift) || (headVal === 'EGG' && amt === 0 && qty > 0);
+          const cashAmt = isGift ? 0 : Number(s.cashPayment || 0);
+          const onlineAmt = isGift ? 0 : Number(s.onlinePayment || 0);
           return {
             id: s.clientId || `sale-${s.id}`,
             trackingId: Number(s.id),
             type: 'Income',
-            category: s.head || 'EGG',
-            head: s.head || 'EGG',
-            amount: Number(s.totalAmount ?? s.amount ?? 0),
-            totalAmount: Number(s.totalAmount ?? s.amount ?? 0),
+            category: headVal,
+            head: headVal,
+            amount: amt,
+            totalAmount: amt,
+            isGift,
             date: dateStr,
             rawDate: dateStr,
             referenceNo: s.challanNo ? `CH-${s.challanNo}` : `INV-${s.id}`,
-            challanNo: s.challanNo || String(s.id),
+            challanNo: s.challanNo || (isGift ? 'GIFT' : String(s.id)),
             flockId: fid,
             flockName: s.flock?.flockName || (fid === 9 ? 'Unit 2' : fid === 10 ? 'Unit 3' : 'Unit 1'),
-            partyName: s.partyName || 'Market',
-            vehicleNumber: s.vehicleNumber || 'Direct',
-            description: s.notes || s.description || `${s.head || 'EGG'} Sale`,
+            partyName: s.partyName || (isGift ? 'Gift Recipient' : 'Market'),
+            vehicleNumber: s.vehicleNumber || (isGift ? 'Gift / F.O.C' : 'Direct'),
+            description:
+              s.notes ||
+              s.description ||
+              (isGift ? `Gift Eggs — ${s.partyName || 'Recipient'}` : `${headVal} Sale`),
             notes: s.notes || '',
             status: 'Paid',
-            paymentMethod:
-              s.paymentMethod ||
-              (onlineAmt > 0 && cashAmt > 0
-                ? 'Split (Online/Cash)'
-                : cashAmt > 0
-                ? 'Cash Counter'
-                : 'Online / Bank'),
+            paymentMethod: isGift
+              ? 'Gift'
+              : s.paymentMethod ||
+                (onlineAmt > 0 && cashAmt > 0
+                  ? 'Split (Online/Cash)'
+                  : cashAmt > 0
+                  ? 'Cash Counter'
+                  : 'Online / Bank'),
             onlinePayment: onlineAmt,
             cashPayment: cashAmt,
-            quantity: Number(s.itemsSold ?? s.quantity ?? 0),
-            unitPrice: Number(s.rate ?? s.unitPrice ?? 0),
+            quantity: qty,
+            unitPrice: isGift ? 0 : Number(s.rate ?? s.unitPrice ?? 0),
             cartons: s.cartons ?? undefined,
             trays: s.trays ?? undefined,
             looseEggs: s.looseEggs ?? undefined,
-            bankId: s.bankId || undefined,
-            bankName: s.bankName || undefined,
+            bankId: isGift ? undefined : s.bankId || undefined,
+            bankName: isGift ? undefined : s.bankName || undefined,
             attachment: s.attachment || null,
           };
         });
@@ -1717,20 +1726,21 @@ export default function App() {
           notes: record.notes || record.description || '',
           flockId: numFid,
           flockName: record.flockName,
-          challanNo: record.challanNo || record.referenceNo || '0',
-          cashPayment: record.cashPayment || 0,
-          onlinePayment: record.onlinePayment || 0,
+          challanNo: record.challanNo || record.referenceNo || (record.isGift ? 'GIFT' : '0'),
+          cashPayment: record.isGift ? 0 : record.cashPayment || 0,
+          onlinePayment: record.isGift ? 0 : record.onlinePayment || 0,
           itemsSold: record.quantity || 0,
-          rate: record.unitPrice || 17.5,
-          unitPrice: record.unitPrice || 17.5,
+          rate: record.isGift ? 0 : (record.unitPrice ?? 17.5),
+          unitPrice: record.isGift ? 0 : (record.unitPrice ?? 17.5),
+          isGift: Boolean(record.isGift),
           partyName: record.partyName || '',
-          vehicleNumber: record.vehicleNumber || 'Direct',
+          vehicleNumber: record.vehicleNumber || (record.isGift ? 'Gift / F.O.C' : 'Direct'),
           cartons: record.cartons,
           trays: record.trays,
           looseEggs: record.looseEggs,
-          bankId: record.bankId || undefined,
-          bankName: record.bankName || undefined,
-          paymentMethod: record.paymentMethod || undefined,
+          bankId: record.isGift ? undefined : record.bankId || undefined,
+          bankName: record.isGift ? undefined : record.bankName || undefined,
+          paymentMethod: record.isGift ? 'Gift' : record.paymentMethod || undefined,
           attachment: record.attachment || null,
           date: record.date,
         }),
@@ -1762,7 +1772,9 @@ export default function App() {
       }
 
       triggerSavedRefresh(
-        `${isExp ? 'Expense record' : 'Sale record'} (Rs. ${Number(record.amount).toLocaleString()}) saved.`
+        !isExp && record.isGift
+          ? `Gift egg record (${Number(record.quantity || 0).toLocaleString()} eggs to ${record.partyName || 'Recipient'}) saved.`
+          : `${isExp ? 'Expense record' : 'Sale record'} (Rs. ${Number(record.amount).toLocaleString()}) saved.`
       );
     } catch (err) {
       reportError(err, `Failed to save ${isExp ? 'expense' : 'sale'} record.`);

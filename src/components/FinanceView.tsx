@@ -33,6 +33,7 @@ import {
   Package,
   AlertTriangle,
   Boxes,
+  Gift,
 } from 'lucide-react';
 import { FinancialRecord, BankAccount, Flock } from '../types/farm.ts';
 import { BankFormModal } from './BankFormModal.tsx';
@@ -79,6 +80,16 @@ interface FinanceViewProps {
 
 const ALL_EXPENSE_HEADS = Array.from(new Set([...EXPENSE_HEADS_21, 'EQUIPMENT']));
 
+const isGiftSaleRecord = (fin: FinancialRecord): boolean => {
+  if (fin.type !== 'Income') return false;
+  const head = (fin.head || fin.category || '').toUpperCase();
+  return (
+    Boolean(fin.isGift) ||
+    String(fin.paymentMethod || '').toLowerCase() === 'gift' ||
+    (head.includes('EGG') && Number(fin.amount || 0) === 0 && Number(fin.quantity || 0) > 0)
+  );
+};
+
 export const FinanceView: React.FC<FinanceViewProps> = ({
   financials,
   flocks = [],
@@ -106,6 +117,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const initialUrlFilters = useMemo(() => getInitialUrlFilters(), []);
   const [showModal, setShowModal] = useState(false);
+  const [showGiftDetailsModal, setShowGiftDetailsModal] = useState(false);
+  const [giftModalSearch, setGiftModalSearch] = useState('');
   const [editingTx, setEditingTx] = useState<FinancialRecord | null>(null);
   const [viewingTx, setViewingTx] = useState<FinancialRecord | null>(null);
   const [stockGuardModal, setStockGuardModal] = useState<{
@@ -193,6 +206,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [showQuickBankModal, setShowQuickBankModal] = useState(false);
 
   const [pricingDriver, setPricingDriver] = useState<'amount' | 'price'>('amount');
+  const [saleMode, setSaleMode] = useState<'actual' | 'gift'>('actual');
 
   const [newRecord, setNewRecord] = useState<{
     date: string;
@@ -248,6 +262,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     const nextTxType = selectedType === 'Expense' ? 'Expense' : 'Income';
     setFormError(null);
     setPricingDriver('amount');
+    setSaleMode('actual');
     setNewRecord({
       date: getTodayDateStr(),
       type: nextTxType,
@@ -331,6 +346,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         (fin.referenceNo && fin.referenceNo.toLowerCase().includes(term)) ||
         (fin.category && fin.category.toLowerCase().includes(term)) ||
         (fin.head && fin.head.toLowerCase().includes(term)) ||
+        (fin.partyName && fin.partyName.toLowerCase().includes(term)) ||
         (fin.description && fin.description.toLowerCase().includes(term)) ||
         (fin.notes && fin.notes.toLowerCase().includes(term)) ||
         (fin.challanNo && fin.challanNo.toLowerCase().includes(term)) ||
@@ -352,7 +368,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
       // Head match
       const finHead = fin.head || fin.category;
-      const matchesHead = selectedHead === 'all' || finHead === selectedHead;
+      const matchesHead =
+        selectedHead === 'all' ||
+        (selectedHead === 'GIFT' ? isGiftSaleRecord(fin) : finHead === selectedHead);
 
       // Date match
       const matchesFrom = !fromDate || fin.date >= fromDate;
@@ -397,23 +415,30 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       .reduce((s, r: any) => s + (r.cashPayment || 0), 0);
   }, [filtered]);
 
-  // Split into Eggs Sold vs Other Items Sold (Manure, Bags, Culls, Scrap, etc.)
+  // Split into Eggs Sold (Paid + Gifted) vs Other Items Sold (Manure, Bags, Culls, Scrap, etc.)
   const eggSalesData = useMemo(() => {
     const saleRecords = filtered.filter((f) => f.type === 'Income');
     const eggRecords = saleRecords.filter((f) => {
       const head = (f.head || f.category || '').toUpperCase();
       return head.includes('EGG');
     });
+    const giftEggRecords = eggRecords.filter(isGiftSaleRecord);
+    const paidEggRecords = eggRecords.filter((f) => !isGiftSaleRecord(f));
     const otherRecords = saleRecords.filter((f) => {
       const head = (f.head || f.category || '').toUpperCase();
       return !head.includes('EGG');
     });
 
-    const totalEggsSold = eggRecords.reduce((acc, curr: any) => {
+    const paidEggsSold = paidEggRecords.reduce((acc, curr: any) => {
       if (typeof curr.quantity === 'number' && curr.quantity > 0) return acc + curr.quantity;
       return acc + Math.round((curr.amount || 0) / 18.3);
     }, 0);
 
+    const giftedEggs = giftEggRecords.reduce((acc, curr: any) => {
+      return acc + (typeof curr.quantity === 'number' && curr.quantity > 0 ? curr.quantity : 0);
+    }, 0);
+
+    const totalEggsSoldAndGifted = paidEggsSold + giftedEggs;
     const eggRevenue = eggRecords.reduce((acc, curr) => acc + (curr.amount || 0), 0);
 
     const otherItemsSold = otherRecords.reduce((acc, curr: any) => {
@@ -422,12 +447,21 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }, 0);
 
     const otherRevenue = otherRecords.reduce((acc, curr) => acc + (curr.amount || 0), 0);
-    const avgCartonPrice = totalEggsSold > 0 ? Math.round(eggRevenue / (totalEggsSold / 360)) : 0;
+    // Average carton price across Total Eggs Sold + Eggs Gifted
+    const avgCartonPrice =
+      totalEggsSoldAndGifted > 0 ? Math.round(eggRevenue / (totalEggsSoldAndGifted / 360)) : 0;
 
     return {
-      totalEggsSold,
+      totalEggsSold: totalEggsSoldAndGifted,
+      totalEggsSoldAndGifted,
+      paidEggsSold,
+      paidEggCartons: Math.round(paidEggsSold / 360),
+      paidEggCount: paidEggRecords.length,
+      giftedEggs,
+      giftedCartons: Number((giftedEggs / 360).toFixed(1)),
+      giftCount: giftEggRecords.length,
       eggRevenue,
-      eggCartons: Math.round(totalEggsSold / 360),
+      eggCartons: Math.round(totalEggsSoldAndGifted / 360),
       eggCount: eggRecords.length,
       avgCartonPrice,
       otherItemsSold,
@@ -435,6 +469,40 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       otherCount: otherRecords.length,
     };
   }, [filtered]);
+
+  // Gift records for the active unit and date range (used by the Gifted Eggs Details modal)
+  const giftDetailsRecords = useMemo(() => {
+    const q = giftModalSearch.trim().toLowerCase();
+    return financials.filter((fin) => {
+      if (!isGiftSaleRecord(fin)) return false;
+      const finUnit =
+        fin.flockName ||
+        (fin.flockId === 8 || fin.flockId === '8'
+          ? 'Unit 1'
+          : fin.flockId === 9 || fin.flockId === '9'
+          ? 'Unit 2'
+          : fin.flockId === 10 || fin.flockId === '10'
+          ? 'Unit 3'
+          : undefined);
+      const matchesUnit =
+        selectedUnit === 'all' ||
+        finUnit === selectedUnit ||
+        (selectedUnit === 'Unit 1' && (fin.flockId === 8 || fin.flockId === '8')) ||
+        (selectedUnit === 'Unit 2' && (fin.flockId === 9 || fin.flockId === '9')) ||
+        (selectedUnit === 'Unit 3' && (fin.flockId === 10 || fin.flockId === '10'));
+      const matchesFrom = !fromDate || fin.date >= fromDate;
+      const matchesTo = !toDate || fin.date <= toDate;
+      if (!matchesUnit || !matchesFrom || !matchesTo) return false;
+      if (!q) return true;
+      return (
+        (fin.partyName && fin.partyName.toLowerCase().includes(q)) ||
+        (fin.notes && fin.notes.toLowerCase().includes(q)) ||
+        (fin.description && fin.description.toLowerCase().includes(q)) ||
+        (finUnit && finUnit.toLowerCase().includes(q)) ||
+        fin.date.includes(q)
+      );
+    });
+  }, [financials, selectedUnit, fromDate, toDate, giftModalSearch]);
 
   // Dynamic Active Birds Managed metrics based on selected unit & live flocks
   const activeBirdsStats = useMemo(() => {
@@ -1067,8 +1135,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       const amount = records.reduce((s, r) => s + r.amount, 0);
       const count = records.length;
       const items = records.reduce((s, r: any) => s + (r.quantity || 0), 0);
+      const giftedItems =
+        head === 'EGG'
+          ? records.filter(isGiftSaleRecord).reduce((s, r: any) => s + (r.quantity || 0), 0)
+          : 0;
       const percent = Number(((amount / totalRev) * 100).toFixed(2));
-      return { head, amount, count, items, percent };
+      return { head, amount, count, items, giftedItems, percent };
     }).sort((a, b) => b.amount - a.amount);
   }, [financials, selectedUnit, fromDate, toDate]);
 
@@ -1154,9 +1226,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       const count = arr.length;
       const revenue = arr.reduce((s, r) => s + r.amount, 0);
       const items = arr.reduce((s, r: any) => s + (r.quantity || 0), 0);
-      const cartons = items > 0 ? items / 360 : 0;
-      const avgCartonPrice = cartons > 0 ? Math.round(revenue / cartons) : 0;
-      return { count, revenue, items, cartons, avgCartonPrice };
+      const eggArr = arr.filter((r) => (r.head || r.category || '').toUpperCase().includes('EGG'));
+      const eggRevenue = eggArr.reduce((s, r) => s + r.amount, 0);
+      const eggItems = eggArr.reduce((s, r: any) => s + (r.quantity || 0), 0);
+      const giftedEggs = eggArr
+        .filter(isGiftSaleRecord)
+        .reduce((s, r: any) => s + (r.quantity || 0), 0);
+      const cartons = eggItems > 0 ? eggItems / 360 : 0;
+      const avgCartonPrice = cartons > 0 ? Math.round(eggRevenue / cartons) : 0;
+      return { count, revenue, items, eggItems, giftedEggs, cartons, avgCartonPrice };
     };
 
     return {
@@ -1198,6 +1276,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     if (isSaving) return;
     setFormError(null);
     const isSaleEntry = newRecord.type === 'Income';
+    const isGiftSale = isSaleEntry && saleMode === 'gift';
 
     if (!newRecord.date) {
       setFormError('Please select a date.');
@@ -1207,12 +1286,21 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       setFormError('Please select a flock / unit.');
       return;
     }
-    if (!newRecord.head) {
-      setFormError(isSaleEntry ? 'Please select a sales category.' : 'Please select an expense head.');
-      return;
-    }
 
-    if (isSaleEntry) {
+    if (isGiftSale) {
+      if (totalFormEggs <= 0) {
+        setFormError('Please enter gifted egg volume (at least 1 carton, tray, or egg).');
+        return;
+      }
+      if (!newRecord.partyName.trim()) {
+        setFormError('Please enter the Person Name (Gift Recipient).');
+        return;
+      }
+    } else if (isSaleEntry) {
+      if (!newRecord.head) {
+        setFormError('Please select a sales category.');
+        return;
+      }
       if (newRecord.head === 'EGG' && totalFormEggs <= 0) {
         setFormError('Please enter egg dispatch volume (at least 1 carton, tray, or egg).');
         return;
@@ -1245,6 +1333,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         return;
       }
     } else {
+      if (!newRecord.head) {
+        setFormError('Please select an expense head.');
+        return;
+      }
       if (!newRecord.amount || Number(newRecord.amount) <= 0) {
         setFormError('Please enter a valid Expense Amount (PKR) greater than 0.');
         return;
@@ -1264,7 +1356,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
     let onlinePayment = 0;
     let cashPayment = 0;
-    if (isSaleEntry) {
+    if (isSaleEntry && !isGiftSale) {
       if (newRecord.paymentMode === 'Online') {
         onlinePayment = Number(newRecord.amount);
         cashPayment = 0;
@@ -1279,47 +1371,55 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
 
     const effectiveBankId =
-      isSaleEntry && newRecord.paymentMode !== 'Cash'
+      isSaleEntry && !isGiftSale && newRecord.paymentMode !== 'Cash'
         ? newRecord.bankId || (bankAccounts.length > 0 ? bankAccounts[0].id : '')
         : '';
     const matchedBank = bankAccounts.find((b) => String(b.id) === String(effectiveBankId));
 
+    const effectiveHead = isGiftSale ? 'EGG' : newRecord.head;
     const finalQty = isSaleEntry
-      ? newRecord.head === 'EGG'
+      ? effectiveHead === 'EGG'
         ? totalFormEggs
         : Number(newRecord.otherQty) || 1
       : undefined;
 
-    const computedUnitPrice =
-      isSaleEntry && finalQty && finalQty > 0
-        ? Number(newRecord.unitPrice) > 0
-          ? Number(newRecord.unitPrice)
-          : Number((Number(newRecord.amount) / finalQty).toFixed(2))
-        : undefined;
+    const finalAmount = isGiftSale ? 0 : Number(newRecord.amount);
+    const computedUnitPrice = isGiftSale
+      ? 0
+      : isSaleEntry && finalQty && finalQty > 0
+      ? Number(newRecord.unitPrice) > 0
+        ? Number(newRecord.unitPrice)
+        : Number((finalAmount / finalQty).toFixed(2))
+      : undefined;
 
     const record: FinancialRecord = {
       id: `${isSaleEntry ? 'inc' : 'exp'}-${Date.now()}`,
       trackingId: Number(trackingId),
       type: newRecord.type,
-      category: newRecord.head,
-      head: newRecord.head,
-      amount: Number(newRecord.amount),
-      totalAmount: Number(newRecord.amount),
+      category: effectiveHead,
+      head: effectiveHead,
+      amount: finalAmount,
+      totalAmount: finalAmount,
+      isGift: isGiftSale,
       date: newRecord.date || getTodayDateStr(),
       referenceNo: newRecord.referenceNo,
-      challanNo: newRecord.challanNo,
+      challanNo: isGiftSale ? 'GIFT' : newRecord.challanNo,
       flockId: fid,
       flockName: newRecord.flockName,
       partyName: newRecord.partyName.trim() || undefined,
-      vehicleNumber: newRecord.vehicleNumber.trim() || undefined,
+      vehicleNumber: isGiftSale ? 'Gift / F.O.C' : newRecord.vehicleNumber.trim() || undefined,
       description:
-        newRecord.description ||
-        (newRecord.partyName.trim()
-          ? `${newRecord.head} Sale — ${newRecord.partyName.trim()}`
-          : `${newRecord.head}: Manual entry`),
-      notes: newRecord.description,
+        newRecord.description.trim() ||
+        (isGiftSale
+          ? `Gift Eggs (F.O.C) — ${newRecord.partyName.trim()}`
+          : newRecord.partyName.trim()
+          ? `${effectiveHead} Sale — ${newRecord.partyName.trim()}`
+          : `${effectiveHead}: Manual entry`),
+      notes: newRecord.description.trim(),
       status: 'Paid',
-      paymentMethod: isSaleEntry
+      paymentMethod: isGiftSale
+        ? 'Gift'
+        : isSaleEntry
         ? newRecord.paymentMode === 'Online'
           ? 'Online / Bank'
           : newRecord.paymentMode === 'Cash'
@@ -1332,11 +1432,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       bankName: matchedBank?.bankName || undefined,
       quantity: finalQty,
       unitPrice: computedUnitPrice,
-      cartons: isSaleEntry && newRecord.head === 'EGG' ? Number(newRecord.cartons) || 0 : undefined,
-      trays: isSaleEntry && newRecord.head === 'EGG' ? Number(newRecord.trays) || 0 : undefined,
-      looseEggs: isSaleEntry && newRecord.head === 'EGG' ? Number(newRecord.looseEggs) || 0 : undefined,
-      attachment: attachmentData || null,
-      attachmentName: attachmentName || null,
+      cartons: isSaleEntry && effectiveHead === 'EGG' ? Number(newRecord.cartons) || 0 : undefined,
+      trays: isSaleEntry && effectiveHead === 'EGG' ? Number(newRecord.trays) || 0 : undefined,
+      looseEggs: isSaleEntry && effectiveHead === 'EGG' ? Number(newRecord.looseEggs) || 0 : undefined,
+      attachment: isGiftSale ? null : attachmentData || null,
+      attachmentName: isGiftSale ? null : attachmentName || null,
     };
 
     try {
@@ -1733,7 +1833,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
               {selectedType === 'Income'
-                ? `${Math.round(salesStats.all.items / 360).toLocaleString()} cartons sold • Avg: Rs. ${salesStats.all.avgCartonPrice.toLocaleString()} / carton`
+                ? `${Math.round(salesStats.all.eggItems / 360).toLocaleString()} ctn${salesStats.all.giftedEggs > 0 ? ` (incl. ${(salesStats.all.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.all.avgCartonPrice.toLocaleString()} / ctn`
                 : 'Farm GVF2025 Combined'}
             </div>
           </button>
@@ -1763,7 +1863,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
               {selectedType === 'Income'
-                ? `${Math.round(salesStats.unit1.items / 360).toLocaleString()} cartons sold • Avg: Rs. ${salesStats.unit1.avgCartonPrice.toLocaleString()} / carton`
+                ? `${Math.round(salesStats.unit1.eggItems / 360).toLocaleString()} ctn${salesStats.unit1.giftedEggs > 0 ? ` (incl. ${(salesStats.unit1.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.unit1.avgCartonPrice.toLocaleString()} / ctn`
                 : 'Flock ID 8 (25,000 birds)'}
             </div>
           </button>
@@ -1793,7 +1893,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
               {selectedType === 'Income'
-                ? `${Math.round(salesStats.unit2.items / 360).toLocaleString()} cartons sold • Avg: Rs. ${salesStats.unit2.avgCartonPrice.toLocaleString()} / carton`
+                ? `${Math.round(salesStats.unit2.eggItems / 360).toLocaleString()} ctn${salesStats.unit2.giftedEggs > 0 ? ` (incl. ${(salesStats.unit2.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.unit2.avgCartonPrice.toLocaleString()} / ctn`
                 : 'Flock ID 9 (35,000 birds)'}
             </div>
           </button>
@@ -1823,7 +1923,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
               {selectedType === 'Income'
-                ? `${Math.round(salesStats.unit3.items / 360).toLocaleString()} cartons sold • Avg: Rs. ${salesStats.unit3.avgCartonPrice.toLocaleString()} / carton`
+                ? `${Math.round(salesStats.unit3.eggItems / 360).toLocaleString()} ctn${salesStats.unit3.giftedEggs > 0 ? ` (incl. ${(salesStats.unit3.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.unit3.avgCartonPrice.toLocaleString()} / ctn`
                 : 'Flock ID 10 (25,500 birds)'}
             </div>
           </button>
@@ -1869,16 +1969,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
             <StatCard
               title="Total Cartons Sold"
-              value={eggSalesData.eggCartons.toLocaleString()}
+              value={eggSalesData.paidEggCartons.toLocaleString()}
               unit="Cartons"
               icon={Package}
               color="indigo"
               valueColor="text-indigo-700"
               badge={{
-                text: `${eggSalesData.eggCount.toLocaleString()} Egg Sales`,
+                text: `${eggSalesData.paidEggCount.toLocaleString()} Paid Sales`,
                 color: 'indigo',
               }}
-              subtext={`${eggSalesData.totalEggsSold.toLocaleString()} Eggs • Avg Rs. ${eggSalesData.avgCartonPrice.toLocaleString()} / ctn`}
+              subtext={`${eggSalesData.paidEggsSold.toLocaleString()} sold + ${eggSalesData.giftedEggs.toLocaleString()} gifted (${eggSalesData.totalEggsSoldAndGifted.toLocaleString()} eggs)`}
             />
 
             <StatCard
@@ -1888,10 +1988,30 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               color="blue"
               valueColor="text-blue-700"
               badge={{
-                text: `${eggSalesData.eggCartons.toLocaleString()} Cartons`,
+                text: `${eggSalesData.eggCartons.toLocaleString()} Cartons (Sold+Gift)`,
                 color: 'blue',
               }}
-              subtext={`Average Carton Price: Rs. ${eggSalesData.avgCartonPrice.toLocaleString()} / carton`}
+              subtext={`Avg Carton Price (Sold + Gifted): Rs. ${eggSalesData.avgCartonPrice.toLocaleString()} / carton`}
+            />
+
+            <StatCard
+              title="Gifted Eggs (F.O.C)"
+              value={eggSalesData.giftedEggs.toLocaleString()}
+              unit="Eggs"
+              icon={Gift}
+              color="purple"
+              valueColor="text-purple-700"
+              badge={{
+                text: `${eggSalesData.giftCount.toLocaleString()} Gifts • ${eggSalesData.giftedCartons} Ctn`,
+                color: 'purple',
+              }}
+              subtext={`Rs. 0 Gift • Total Sold+Gifted: ${eggSalesData.totalEggsSoldAndGifted.toLocaleString()} eggs`}
+              linkLabel="Click to view gift details"
+              onClick={() => {
+                setGiftModalSearch('');
+                setShowGiftDetailsModal(true);
+              }}
+              className="border-purple-200 hover:border-purple-400"
             />
 
             <StatCard
@@ -2761,7 +2881,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
                   <div className="text-[10px] text-slate-500 mt-0.5">
                     {b.head === 'EGG'
-                      ? `${(b.items / 360).toLocaleString(undefined, { maximumFractionDigits: 1 })} cartons • Avg Carton Price: Rs. ${Math.round(b.amount / ((b.items || 1) / 360)).toLocaleString()}`
+                      ? `${(b.items / 360).toLocaleString(undefined, { maximumFractionDigits: 1 })} cartons${(b as any).giftedItems > 0 ? ` (incl. ${((b as any).giftedItems / 360).toFixed(1)} gift)` : ''} • Avg Carton Price: Rs. ${Math.round(b.amount / ((b.items || 1) / 360)).toLocaleString()}`
                       : `${b.items.toLocaleString()} ${b.head === 'Feed BAGS' ? 'bags' : 'units'} sold`}
                   </div>
 
@@ -2910,7 +3030,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               {selectedType === 'Income' ? (
                 <>
                   <option value="all">All Sales Categories</option>
-                  <option value="EGG">EGG (Egg Sales)</option>
+                  <option value="EGG">EGG (All Egg Dispatches)</option>
+                  <option value="GIFT">GIFT (F.O.C Gifted Eggs Only)</option>
                   <option value="Manure">Manure (Fertilizer)</option>
                   <option value="Feed BAGS">Feed BAGS (Empty Bags)</option>
                   <option value="OTHER">OTHER (Scrap & Misc)</option>
@@ -2929,6 +3050,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <option value="all">All Heads & Categories</option>
                   <optgroup label="Sales Categories">
                     <option value="EGG">EGG</option>
+                    <option value="GIFT">GIFT (F.O.C Eggs)</option>
                     <option value="Manure">Manure</option>
                     <option value="Feed BAGS">Feed BAGS</option>
                     <option value="OTHER">OTHER</option>
@@ -3036,6 +3158,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   const s = fin as any;
 
                   if (selectedType === 'Income') {
+                    const isGiftRow = isGiftSaleRecord(fin);
                     return (
                       <tr key={fin.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3 px-3 font-mono font-bold text-slate-900">
@@ -3055,9 +3178,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                           </span>
                         </td>
                         <td className="py-3 px-3">
-                          <span className="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded text-[11px] border border-emerald-200/60">
-                            {headName}
-                          </span>
+                          {isGiftRow ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded text-[11px] border border-purple-200/70">
+                              <Gift className="w-3 h-3" />
+                              GIFT (EGG)
+                            </span>
+                          ) : (
+                            <span className="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded text-[11px] border border-emerald-200/60">
+                              {headName}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
                           {s.quantity !== undefined ? (
@@ -3070,7 +3200,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                           )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-slate-600">
-                          {s.unitPrice !== undefined && s.unitPrice > 0 ? (
+                          {isGiftRow ? (
+                            <span className="text-[11px] font-bold text-purple-700">Gift (Rs. 0)</span>
+                          ) : s.unitPrice !== undefined && s.unitPrice > 0 ? (
                             <div>
                               <div className="font-semibold text-emerald-800">Rs. {Math.round(s.unitPrice * 360).toLocaleString()}</div>
                               <div className="text-[10px] text-slate-400 font-normal">Rs. {s.unitPrice.toFixed(2)}/egg</div>
@@ -3079,14 +3211,25 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                             'Rs. 0'
                           )}
                         </td>
-                        <td className="py-3 px-3 font-black text-right font-mono text-emerald-700">
+                        <td className={`py-3 px-3 font-black text-right font-mono ${isGiftRow ? 'text-purple-700' : 'text-emerald-700'}`}>
                           Rs. {fin.amount.toLocaleString(undefined, { maximumFractionDigits: 1 })}
                         </td>
                         <td
                           className="py-3 px-3 text-slate-600 text-[11px] max-w-[220px] truncate"
-                          title={fin.notes || fin.description || '—'}
+                          title={
+                            isGiftRow && s.partyName
+                              ? `To: ${s.partyName}${fin.notes ? ` — ${fin.notes}` : ''}`
+                              : fin.notes || fin.description || '—'
+                          }
                         >
-                          {fin.notes || fin.description || '—'}
+                          {isGiftRow && s.partyName ? (
+                            <span>
+                              <span className="font-bold text-purple-800">To: {s.partyName}</span>
+                              {fin.notes ? ` — ${fin.notes}` : ''}
+                            </span>
+                          ) : (
+                            fin.notes || fin.description || '—'
+                          )}
                         </td>
                         <td className="py-3 px-3 text-center whitespace-nowrap">
                           <div className="inline-flex items-center justify-center gap-1.5">
@@ -3491,12 +3634,56 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </div>
               )}
 
+              {/* Actual Sale vs Gift Sale Toggle */}
+              {newRecord.type === 'Income' && (
+                <div className="grid grid-cols-2 gap-2.5 p-1.5 bg-slate-100 rounded-2xl border border-slate-200/80">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaleMode('actual');
+                      setFormError(null);
+                    }}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      saleMode === 'actual'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+                  >
+                    <DollarSign className="w-4 h-4" />
+                    <span>Actual Sale (Priced)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaleMode('gift');
+                      setFormError(null);
+                      setNewRecord((prev) => ({
+                        ...prev,
+                        head: 'EGG',
+                        unitPrice: 0,
+                        amount: 0,
+                        onlineAmount: 0,
+                        cashAmount: 0,
+                      }));
+                    }}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      saleMode === 'gift'
+                        ? 'bg-purple-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+                  >
+                    <Gift className="w-4 h-4" />
+                    <span>Gift Sale (Rs. 0 / F.O.C)</span>
+                  </button>
+                </div>
+              )}
+
               {/* Primary Details (No Transaction Type field on Sales form — defaults to Income/Sales) */}
               <div
                 className={`grid grid-cols-1 ${
-                  newRecord.type === 'Income'
+                  newRecord.type === 'Income' && saleMode !== 'gift'
                     ? 'sm:grid-cols-3'
-                    : selectedType === 'all'
+                    : selectedType === 'all' && newRecord.type !== 'Income'
                     ? 'sm:grid-cols-3'
                     : 'sm:grid-cols-2'
                 } gap-4 sm:gap-5`}
@@ -3518,6 +3705,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     value={newRecord.type}
                     onChange={(e) => {
                       const nextType = e.target.value as 'Expense' | 'Income';
+                      setSaleMode('actual');
                       setNewRecord({
                         ...newRecord,
                         type: nextType,
@@ -3553,7 +3741,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <option value="Unit 3">Unit 3 (Flock 10)</option>
                 </UISelect>
 
-                {newRecord.type === 'Income' && (
+                {newRecord.type === 'Income' && saleMode !== 'gift' && (
                   <UISelect
                     label="Sales Category / Head"
                     required
@@ -3581,12 +3769,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 )}
               </div>
 
-              {/* Dynamic Egg Counter (shown whenever EGG category is selected in Sales form) */}
-              {newRecord.type === 'Income' && newRecord.head === 'EGG' && (
-                <div className="p-4 sm:p-5 bg-sky-50/50 rounded-2xl border border-sky-200/80 shadow-2xs space-y-3">
+              {/* Dynamic Egg Counter (shown whenever EGG category is selected or Gift Sale mode is active) */}
+              {newRecord.type === 'Income' && (newRecord.head === 'EGG' || saleMode === 'gift') && (
+                <div className={`p-4 sm:p-5 rounded-2xl border shadow-2xs space-y-3 ${saleMode === 'gift' ? 'bg-purple-50/50 border-purple-200/80' : 'bg-sky-50/50 border-sky-200/80'}`}>
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-sky-900">
-                      Egg Dispatch Counter
+                    <span className={`text-[11px] font-black uppercase tracking-wider ${saleMode === 'gift' ? 'text-purple-900' : 'text-sky-900'}`}>
+                      {saleMode === 'gift' ? 'Gifted Eggs Dispatch (Zero Price / F.O.C)' : 'Egg Dispatch Counter'}
                     </span>
                     <span className="text-[11px] font-semibold text-sky-700">
                       1 Carton = 360 Eggs • 1 Tray = 30 Eggs
@@ -3806,8 +3994,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </div>
               )}
 
-              {/* Pricing & Amount */}
-              {newRecord.type === 'Income' ? (
+              {/* Pricing & Amount (hidden for Gift Sale) */}
+              {!(newRecord.type === 'Income' && saleMode === 'gift') && (
+                newRecord.type === 'Income' ? (
                 <div
                   className={`grid grid-cols-1 ${
                     newRecord.head !== 'EGG' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
@@ -4024,16 +4213,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     }}
                   />
                 </div>
+              )
               )}
 
-              {/* Party Name & Vehicle Number (Sales) */}
+              {/* Person / Party Name & Vehicle Number (Sales) */}
               {newRecord.type === 'Income' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+                <div className={`grid grid-cols-1 ${saleMode === 'gift' ? '' : 'sm:grid-cols-2'} gap-4 sm:gap-5`}>
                   <UIInput
-                    label="Party / Buyer Name"
+                    label={saleMode === 'gift' ? 'Person Name (Gift Recipient)' : 'Party / Buyer Name'}
                     type="text"
                     required
-                    placeholder="e.g. Ahmed Traders / Bismillah Eggs"
+                    placeholder={saleMode === 'gift' ? 'e.g. Dr. Arafat / Guest Name' : 'e.g. Ahmed Traders / Bismillah Eggs'}
                     value={newRecord.partyName}
                     onChange={(e) => {
                       setNewRecord({ ...newRecord, partyName: e.target.value });
@@ -4041,20 +4231,22 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     }}
                   />
 
-                  <UIInput
-                    label="Vehicle Number (Optional)"
-                    type="text"
-                    placeholder="e.g. MN-1234 or ABC"
-                    value={newRecord.vehicleNumber}
-                    onChange={(e) =>
-                      setNewRecord({ ...newRecord, vehicleNumber: e.target.value })
-                    }
-                  />
+                  {saleMode !== 'gift' && (
+                    <UIInput
+                      label="Vehicle Number (Optional)"
+                      type="text"
+                      placeholder="e.g. MN-1234 or ABC"
+                      value={newRecord.vehicleNumber}
+                      onChange={(e) =>
+                        setNewRecord({ ...newRecord, vehicleNumber: e.target.value })
+                      }
+                    />
+                  )}
                 </div>
               )}
 
               {/* Payment Channel Selector for Sales Receipts */}
-              {newRecord.type === 'Income' && (
+              {newRecord.type === 'Income' && saleMode !== 'gift' && (
                 <div className="p-4 sm:p-5 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-3.5">
                   <UISelect
                     label="Payment Channel / Receipt Method"
@@ -4189,32 +4381,42 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
-                <UIInput
-                  label="Challan / Voucher No"
-                  required
-                  placeholder="Enter Challan / Voucher No"
-                  value={newRecord.challanNo}
-                  onChange={(e) => {
-                    setNewRecord({ ...newRecord, challanNo: e.target.value });
-                    setFormError(null);
-                  }}
-                />
+              {!(newRecord.type === 'Income' && saleMode === 'gift') && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+                  <UIInput
+                    label="Challan / Voucher No"
+                    required
+                    placeholder="Enter Challan / Voucher No"
+                    value={newRecord.challanNo}
+                    onChange={(e) => {
+                      setNewRecord({ ...newRecord, challanNo: e.target.value });
+                      setFormError(null);
+                    }}
+                  />
 
-                <UIInput
-                  label="Invoice / Ref No (Auto-generated)"
-                  value={newRecord.referenceNo}
-                  readOnly
-                  tabIndex={-1}
-                  className="bg-slate-100 focus:bg-slate-100 text-slate-600 font-mono cursor-not-allowed select-none"
-                />
-              </div>
+                  <UIInput
+                    label="Invoice / Ref No (Auto-generated)"
+                    value={newRecord.referenceNo}
+                    readOnly
+                    tabIndex={-1}
+                    className="bg-slate-100 focus:bg-slate-100 text-slate-600 font-mono cursor-not-allowed select-none"
+                  />
+                </div>
+              )}
 
               <UITextarea
-                label={newRecord.type === 'Income' ? 'Description & Notes (Optional)' : 'Description & Notes'}
+                label={
+                  newRecord.type === 'Income' && saleMode === 'gift'
+                    ? 'Notes / Remarks (Optional)'
+                    : newRecord.type === 'Income'
+                    ? 'Description & Notes (Optional)'
+                    : 'Description & Notes'
+                }
                 required={newRecord.type !== 'Income'}
                 placeholder={
-                  newRecord.type === 'Income'
+                  newRecord.type === 'Income' && saleMode === 'gift'
+                    ? 'e.g. Complimentary gift cartons (F.O.C)'
+                    : newRecord.type === 'Income'
                     ? 'e.g. Grade A commercial eggs dispatched via refrigerated van'
                     : 'e.g. Cardboard 16 number 30 bundle, feed bags, generator fuel etc.'
                 }
@@ -4226,56 +4428,58 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               />
 
               {/* Attachment / Slip Upload Field */}
-              <div className="space-y-2 pt-1">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Attach Voucher / Receipt / Slip (Image or PDF)
-                </label>
-                {attachmentName ? (
-                  <div className="flex items-center justify-between p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
-                    <div className="flex items-center space-x-2.5 truncate">
-                      {attachmentData?.startsWith('data:image') ? (
-                        <img
-                          src={attachmentData}
-                          alt="Slip Preview"
-                          className="w-9 h-9 rounded object-cover border border-emerald-200"
-                        />
-                      ) : (
-                        <FileText className="w-6 h-6 text-emerald-600 flex-shrink-0" />
-                      )}
-                      <div className="truncate">
-                        <p className="text-xs font-bold text-emerald-950 truncate">{attachmentName}</p>
-                        <p className="text-[10px] text-emerald-600 font-medium">Slip document attached</p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleRemoveAttachment}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
-                      title="Remove attachment"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ) : (
-                  <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-slate-200 hover:border-emerald-400 rounded-xl cursor-pointer bg-slate-50/70 hover:bg-emerald-50/20 transition-all">
-                    <div className="flex items-center space-x-2 text-slate-600">
-                      <UploadCloud className="w-4 h-4 text-emerald-600" />
-                      <span className="text-xs font-semibold text-slate-700">
-                        Upload Challan / Invoice / Bank Slip
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 mt-1">
-                      JPG, PNG, WEBP or PDF file format
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*,application/pdf"
-                      className="hidden"
-                      onChange={handleAttachmentChange}
-                    />
+              {!(newRecord.type === 'Income' && saleMode === 'gift') && (
+                <div className="space-y-2 pt-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Attach Voucher / Receipt / Slip (Image or PDF)
                   </label>
-                )}
-              </div>
+                  {attachmentName ? (
+                    <div className="flex items-center justify-between p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                      <div className="flex items-center space-x-2.5 truncate">
+                        {attachmentData?.startsWith('data:image') ? (
+                          <img
+                            src={attachmentData}
+                            alt="Slip Preview"
+                            className="w-9 h-9 rounded object-cover border border-emerald-200"
+                          />
+                        ) : (
+                          <FileText className="w-6 h-6 text-emerald-600 flex-shrink-0" />
+                        )}
+                        <div className="truncate">
+                          <p className="text-xs font-bold text-emerald-950 truncate">{attachmentName}</p>
+                          <p className="text-[10px] text-emerald-600 font-medium">Slip document attached</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRemoveAttachment}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                        title="Remove attachment"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-slate-200 hover:border-emerald-400 rounded-xl cursor-pointer bg-slate-50/70 hover:bg-emerald-50/20 transition-all">
+                      <div className="flex items-center space-x-2 text-slate-600">
+                        <UploadCloud className="w-4 h-4 text-emerald-600" />
+                        <span className="text-xs font-semibold text-slate-700">
+                          Upload Challan / Invoice / Bank Slip
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 mt-1">
+                        JPG, PNG, WEBP or PDF file format
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        className="hidden"
+                        onChange={handleAttachmentChange}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
 
               <div className="flex justify-end space-x-3 pt-4 border-t border-slate-100">
                 <UIButton
@@ -4295,6 +4499,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 >
                   {isSaving
                     ? 'Saving...'
+                    : newRecord.type === 'Income' && saleMode === 'gift'
+                    ? 'Save Gift Egg Record'
                     : newRecord.type === 'Income'
                     ? 'Save Sale Record'
                     : 'Save Expense Voucher'}
@@ -4412,76 +4618,120 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         <RecordDetailModal
           isOpen={Boolean(viewingTx)}
           onClose={() => setViewingTx(null)}
-          title={`${viewingTx.type === 'Income' ? 'Commercial Sale' : 'Expense Voucher'} #${
-            viewingTx.trackingId || viewingTx.id
-          }`}
+          title={`${
+            viewingTx.type === 'Income'
+              ? isGiftSaleRecord(viewingTx)
+                ? 'Gift Egg Dispatch (F.O.C)'
+                : 'Commercial Sale'
+              : 'Expense Voucher'
+          } #${viewingTx.trackingId || viewingTx.id}`}
           subtitle={`${viewingTx.flockName || `Unit ${viewingTx.flockId === 9 ? 2 : viewingTx.flockId === 10 ? 3 : 1}`} • ${viewingTx.date}`}
           badge={{
-            text: `${viewingTx.type === 'Income' ? 'Sale' : 'Expense'} — ${viewingTx.head || viewingTx.category}`,
-            color: viewingTx.type === 'Income' ? 'emerald' : 'rose',
+            text:
+              viewingTx.type === 'Income' && isGiftSaleRecord(viewingTx)
+                ? 'Gift Sale (F.O.C) — EGG'
+                : `${viewingTx.type === 'Income' ? 'Sale' : 'Expense'} — ${viewingTx.head || viewingTx.category}`,
+            color:
+              viewingTx.type === 'Income'
+                ? isGiftSaleRecord(viewingTx)
+                  ? 'indigo'
+                  : 'emerald'
+                : 'rose',
           }}
           fields={
             viewingTx.type === 'Income'
-              ? [
-                  {
-                    label: 'Tracking / Invoice ID',
-                    value: `#${viewingTx.trackingId || viewingTx.id}`,
-                    mono: true,
-                  },
-                  { label: 'Sale Date', value: viewingTx.date, mono: true },
-                  {
-                    label: 'Unit / Flock',
-                    value:
-                      viewingTx.flockName ||
-                      (viewingTx.flockId === 9 ? 'Unit 2' : viewingTx.flockId === 10 ? 'Unit 3' : 'Unit 1'),
-                  },
-                  { label: 'Category / Head', value: viewingTx.head || viewingTx.category || 'EGG' },
-                  { label: 'Party / Buyer', value: (viewingTx as any).partyName || 'Market' },
-                  {
-                    label: 'Vehicle / Challan #',
-                    value: `${(viewingTx as any).vehicleNumber || 'Direct'} ${
-                      viewingTx.challanNo ? `(#${viewingTx.challanNo})` : ''
-                    }`,
-                    mono: true,
-                  },
-                  {
-                    label: 'Quantity & Breakdown',
-                    value: `${((viewingTx as any).quantity || 0).toLocaleString()} units${
-                      (viewingTx as any).quantity
-                        ? ` (${(((viewingTx as any).quantity || 0) / 360).toFixed(1)} cartons)`
-                        : ''
-                    }`,
-                    mono: true,
-                  },
-                  {
-                    label: 'Unit Rate',
-                    value: (viewingTx as any).unitPrice
-                      ? `Rs. ${(viewingTx as any).unitPrice} / egg`
-                      : '—',
-                    mono: true,
-                  },
-                  {
-                    label: 'Online Payment',
-                    value: `Rs. ${((viewingTx as any).onlinePayment || 0).toLocaleString()}`,
-                    mono: true,
-                  },
-                  {
-                    label: 'Cash Payment',
-                    value: `Rs. ${((viewingTx as any).cashPayment || 0).toLocaleString()}`,
-                    mono: true,
-                  },
-                  {
-                    label: 'Bank Account',
-                    value: (viewingTx as any).bankName || viewingTx.paymentMethod || '—',
-                  },
-                  {
-                    label: 'Total Sale Amount',
-                    value: `Rs. ${viewingTx.amount.toLocaleString()}`,
-                    mono: true,
-                    highlight: true,
-                    fullWidth: true,
-                  },
-                ]
+              ? isGiftSaleRecord(viewingTx)
+                ? [
+                    {
+                      label: 'Tracking ID',
+                      value: `#${viewingTx.trackingId || viewingTx.id}`,
+                      mono: true,
+                    },
+                    { label: 'Dispatch Date', value: viewingTx.date, mono: true },
+                    {
+                      label: 'Unit / Flock',
+                      value:
+                        viewingTx.flockName ||
+                        (viewingTx.flockId === 9 ? 'Unit 2' : viewingTx.flockId === 10 ? 'Unit 3' : 'Unit 1'),
+                    },
+                    { label: 'Dispatch Type', value: 'Gift Egg (Zero Price / F.O.C)' },
+                    {
+                      label: 'Person Name (Recipient)',
+                      value: (viewingTx as any).partyName || 'Gift Recipient',
+                    },
+                    {
+                      label: 'Quantity & Cartons',
+                      value: `${((viewingTx as any).quantity || 0).toLocaleString()} eggs (${(((viewingTx as any).quantity || 0) / 360).toFixed(1)} cartons)`,
+                      mono: true,
+                    },
+                    {
+                      label: 'Total Price',
+                      value: 'Rs. 0 (Gift / F.O.C)',
+                      mono: true,
+                      highlight: true,
+                      fullWidth: true,
+                    },
+                  ]
+                : [
+                    {
+                      label: 'Tracking / Invoice ID',
+                      value: `#${viewingTx.trackingId || viewingTx.id}`,
+                      mono: true,
+                    },
+                    { label: 'Sale Date', value: viewingTx.date, mono: true },
+                    {
+                      label: 'Unit / Flock',
+                      value:
+                        viewingTx.flockName ||
+                        (viewingTx.flockId === 9 ? 'Unit 2' : viewingTx.flockId === 10 ? 'Unit 3' : 'Unit 1'),
+                    },
+                    { label: 'Category / Head', value: viewingTx.head || viewingTx.category || 'EGG' },
+                    { label: 'Party / Buyer', value: (viewingTx as any).partyName || 'Market' },
+                    {
+                      label: 'Vehicle / Challan #',
+                      value: `${(viewingTx as any).vehicleNumber || 'Direct'} ${
+                        viewingTx.challanNo ? `(#${viewingTx.challanNo})` : ''
+                      }`,
+                      mono: true,
+                    },
+                    {
+                      label: 'Quantity & Breakdown',
+                      value: `${((viewingTx as any).quantity || 0).toLocaleString()} units${
+                        (viewingTx as any).quantity
+                          ? ` (${(((viewingTx as any).quantity || 0) / 360).toFixed(1)} cartons)`
+                          : ''
+                      }`,
+                      mono: true,
+                    },
+                    {
+                      label: 'Unit Rate',
+                      value: (viewingTx as any).unitPrice
+                        ? `Rs. ${(viewingTx as any).unitPrice} / egg`
+                        : '—',
+                      mono: true,
+                    },
+                    {
+                      label: 'Online Payment',
+                      value: `Rs. ${((viewingTx as any).onlinePayment || 0).toLocaleString()}`,
+                      mono: true,
+                    },
+                    {
+                      label: 'Cash Payment',
+                      value: `Rs. ${((viewingTx as any).cashPayment || 0).toLocaleString()}`,
+                      mono: true,
+                    },
+                    {
+                      label: 'Bank Account',
+                      value: (viewingTx as any).bankName || viewingTx.paymentMethod || '—',
+                    },
+                    {
+                      label: 'Total Sale Amount',
+                      value: `Rs. ${viewingTx.amount.toLocaleString()}`,
+                      mono: true,
+                      highlight: true,
+                      fullWidth: true,
+                    },
+                  ]
               : [
                   {
                     label: 'Voucher ID',
@@ -4653,6 +4903,223 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </div>
       )}
 
+      {/* Gifted Eggs (F.O.C) Details Modal */}
+      {showGiftDetailsModal && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-5 overflow-y-auto"
+          onClick={() => setShowGiftDetailsModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-purple-200/90 max-w-4xl w-full p-5 sm:p-6 my-auto max-h-[90vh] flex flex-col animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-purple-100 text-purple-700 border border-purple-200 shrink-0">
+                  <Gift className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-slate-900">
+                    Gifted Eggs (F.O.C) — Dispatch Details
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {selectedUnit !== 'all' ? selectedUnit : 'All 3 Units'}
+                    {fromDate || toDate
+                      ? ` • ${fromDate || 'Start'} to ${toDate || 'Latest'}`
+                      : ' • All Dates'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGiftDetailsModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                aria-label="Close gift details"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Summary KPI Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-4">
+              <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200/80">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 block">
+                  Gifted Eggs
+                </span>
+                <span className="text-lg font-black font-mono text-purple-900">
+                  {giftDetailsRecords
+                    .reduce((acc, r) => acc + (Number(r.quantity) || 0), 0)
+                    .toLocaleString()}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200/80">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">
+                  Gifted Cartons
+                </span>
+                <span className="text-lg font-black font-mono text-indigo-900">
+                  {(
+                    giftDetailsRecords.reduce((acc, r) => acc + (Number(r.quantity) || 0), 0) /
+                    360
+                  ).toFixed(1)}{' '}
+                  <span className="text-xs font-semibold text-indigo-600">ctn</span>
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
+                  Gift Dispatches
+                </span>
+                <span className="text-lg font-black font-mono text-slate-900">
+                  {giftDetailsRecords.length.toLocaleString()}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
+                  Avg Price (Sold+Gift)
+                </span>
+                <span className="text-lg font-black font-mono text-emerald-800">
+                  Rs. {eggSalesData.avgCartonPrice.toLocaleString()}
+                </span>
+              </div>
+            </div>
+
+            {/* Search & Quick Actions Bar */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 mt-4">
+              <UISearchInput
+                value={giftModalSearch}
+                onChange={(e) => setGiftModalSearch(e.target.value)}
+                onClear={() => setGiftModalSearch('')}
+                placeholder="Search recipient name, unit, date, or notes..."
+                containerClassName="w-full sm:flex-1"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <UIButton
+                  type="button"
+                  variant="secondary"
+                  icon={Filter}
+                  onClick={() => {
+                    setSelectedHead('GIFT');
+                    setShowGiftDetailsModal(false);
+                  }}
+                >
+                  Show in Ledger
+                </UIButton>
+                <UIButton
+                  type="button"
+                  variant="primary"
+                  icon={Gift}
+                  onClick={() => {
+                    setShowGiftDetailsModal(false);
+                    openAddModal();
+                    setSaleMode('gift');
+                    setNewRecord((prev) => ({
+                      ...prev,
+                      type: 'Income',
+                      head: 'EGG',
+                      unitPrice: 0,
+                      amount: 0,
+                      onlineAmount: 0,
+                      cashAmount: 0,
+                    }));
+                  }}
+                >
+                  Add Gift Sale
+                </UIButton>
+              </div>
+            </div>
+
+            {/* Gift Records Table */}
+            <div className="mt-4 overflow-auto flex-1 rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 uppercase tracking-wider text-[11px] sticky top-0">
+                  <tr>
+                    <th className="py-2.5 px-3">Date</th>
+                    <th className="py-2.5 px-3">Unit</th>
+                    <th className="py-2.5 px-3">Person / Recipient</th>
+                    <th className="py-2.5 px-3 text-right">Quantity</th>
+                    <th className="py-2.5 px-3">Notes / Remarks</th>
+                    <th className="py-2.5 px-3 text-center">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {giftDetailsRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-400">
+                        No gifted egg records found for the selected filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    giftDetailsRecords.map((g) => {
+                      const unitName =
+                        g.flockName ||
+                        (g.flockId === 9 || g.flockId === '9'
+                          ? 'Unit 2'
+                          : g.flockId === 10 || g.flockId === '10'
+                          ? 'Unit 3'
+                          : 'Unit 1');
+                      const qty = Number(g.quantity || 0);
+                      return (
+                        <tr key={g.id} className="hover:bg-purple-50/40 transition-colors">
+                          <td className="py-2.5 px-3 font-mono font-medium text-slate-700 whitespace-nowrap">
+                            {g.date}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${getFlockBadgeClass(
+                                g.flockName,
+                                g.flockId
+                              )}`}
+                            >
+                              {unitName}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-bold text-purple-900">
+                            {g.partyName || 'Gift Recipient'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                            <span>{(qty / 360).toFixed(1)} ctn</span>{' '}
+                            <span className="text-[10px] font-normal text-slate-500">
+                              ({qty.toLocaleString()} eggs)
+                            </span>
+                          </td>
+                          <td
+                            className="py-2.5 px-3 text-slate-600 text-[11px] max-w-[220px] truncate"
+                            title={g.notes || g.description || '—'}
+                          >
+                            {g.notes || g.description || '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewingTx(g)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-[11px] font-bold cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>View</span>
+                              </button>
+                              {canEdit && onEditTransaction && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingTx(g)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold cursor-pointer"
+                                >
+                                  <Edit className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Edit Sale / Expense Transaction Modal */}
       {editingTx && (
         <EditTransactionModal
@@ -4703,6 +5170,7 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const [date, setDate] = useState(record.date ? record.date.split('T')[0] : '');
   const [flockId, setFlockId] = useState<string>(String(record.flockId || '8'));
   const [head, setHead] = useState<string>(record.head || record.category || (isSale ? 'EGG' : 'FEED'));
+  const [isGift, setIsGift] = useState<boolean>(isSale && isGiftSaleRecord(record));
   const [challanNo, setChallanNo] = useState<string>(record.challanNo || '');
   const [notes, setNotes] = useState<string>(record.notes || record.description || '');
   const [amount, setAmount] = useState<number>(record.amount || 0);
@@ -4724,7 +5192,7 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const handleQtyOrPriceChange = (nextQty: number, nextPrice: number) => {
     setQuantity(nextQty);
     setUnitPrice(nextPrice);
-    if (nextQty > 0 && nextPrice > 0) {
+    if (!isGift && nextQty > 0 && nextPrice > 0) {
       const calcTotal = Math.round(nextQty * nextPrice);
       setAmount(calcTotal);
       setCashPayment(Math.max(0, calcTotal - (Number(onlinePayment) || 0)));
@@ -4748,42 +5216,56 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       setFormError('Please select a date.');
       return;
     }
-    if (!head.trim()) {
+    if (!isGift && !head.trim()) {
       setFormError('Please enter or select a category / head.');
       return;
     }
-    if (!amount || Number(amount) <= 0) {
-      setFormError('Please enter a valid Amount (PKR) greater than 0.');
-      return;
-    }
-    if (isSale && (!quantity || Number(quantity) <= 0)) {
-      setFormError('Please enter a valid Quantity greater than 0.');
-      return;
+    if (isSale && isGift) {
+      if (!quantity || Number(quantity) <= 0) {
+        setFormError('Please enter gifted egg quantity greater than 0.');
+        return;
+      }
+      if (!partyName.trim()) {
+        setFormError('Please enter the Person Name (Gift Recipient).');
+        return;
+      }
+    } else {
+      if (!amount || Number(amount) <= 0) {
+        setFormError('Please enter a valid Amount (PKR) greater than 0.');
+        return;
+      }
+      if (isSale && (!quantity || Number(quantity) <= 0)) {
+        setFormError('Please enter a valid Quantity greater than 0.');
+        return;
+      }
     }
     const matchedBank = bankAccounts.find((b) => String(b.id) === String(bankId));
+    const effectiveHead = isGift ? 'EGG' : head.trim();
     const updated: any = {
       ...record,
       date,
       flockId: Number(flockId) || flockId,
       flockName: unitLabel,
-      head: head.trim(),
-      category: head.trim(),
-      challanNo: challanNo.trim() || undefined,
+      head: effectiveHead,
+      category: effectiveHead,
+      isGift: isSale ? isGift : false,
+      challanNo: isGift ? challanNo.trim() || 'GIFT' : challanNo.trim() || undefined,
       notes: notes.trim() || '',
-      description: notes.trim() || record.description || head,
-      amount: Number(amount) || 0,
+      description: notes.trim() || record.description || effectiveHead,
+      amount: isGift ? 0 : Number(amount) || 0,
     };
 
     if (isSale) {
       updated.quantity = Number(quantity) || 0;
-      updated.unitPrice = Number(unitPrice) || 0;
-      updated.onlinePayment = Number(onlinePayment) || 0;
-      updated.cashPayment = Number(cashPayment) || 0;
-      updated.totalAmount = Number(amount) || 0;
+      updated.unitPrice = isGift ? 0 : Number(unitPrice) || 0;
+      updated.onlinePayment = isGift ? 0 : Number(onlinePayment) || 0;
+      updated.cashPayment = isGift ? 0 : Number(cashPayment) || 0;
+      updated.totalAmount = isGift ? 0 : Number(amount) || 0;
+      updated.paymentMethod = isGift ? 'Gift' : record.paymentMethod;
       updated.partyName = partyName.trim() || undefined;
-      updated.vehicleNumber = vehicleNumber.trim() || undefined;
-      updated.bankId = matchedBank?.id || undefined;
-      updated.bankName = matchedBank?.bankName || undefined;
+      updated.vehicleNumber = isGift ? 'Gift / F.O.C' : vehicleNumber.trim() || undefined;
+      updated.bankId = isGift ? undefined : matchedBank?.id || undefined;
+      updated.bankName = isGift ? undefined : matchedBank?.bankName || undefined;
     }
 
     setIsSaving(true);
@@ -4889,6 +5371,36 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           </div>
 
           {isSale && (
+            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex items-center gap-2">
+                <Gift className={`w-4 h-4 ${isGift ? 'text-purple-600' : 'text-slate-400'}`} />
+                <span className="font-bold text-slate-800">Gift Egg Dispatch (Zero Price / F.O.C)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !isGift;
+                  setIsGift(next);
+                  if (next) {
+                    setHead('EGG');
+                    setUnitPrice(0);
+                    setAmount(0);
+                    setOnlinePayment(0);
+                    setCashPayment(0);
+                  }
+                }}
+                className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                  isGift
+                    ? 'bg-purple-600 text-white'
+                    : 'bg-white border border-slate-300 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {isGift ? 'Gift Mode Active' : 'Switch to Gift'}
+              </button>
+            </div>
+          )}
+
+          {isSale && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
@@ -4904,111 +5416,123 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                     {(quantity / 360).toFixed(1)} cartons
                   </span>
                 </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Unit Price (Rs/egg)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={unitPrice}
-                    onChange={(e) => handleQtyOrPriceChange(quantity, Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-mono"
-                  />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">
-                    Rs. {Math.round(unitPrice * 360).toLocaleString()} / ctn
-                  </span>
-                </div>
+                {!isGift && (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Unit Price (Rs/egg)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={unitPrice}
+                      onChange={(e) => handleQtyOrPriceChange(quantity, Number(e.target.value))}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-mono"
+                    />
+                    <span className="text-[10px] text-slate-400 mt-0.5 block">
+                      Rs. {Math.round(unitPrice * 360).toLocaleString()} / ctn
+                    </span>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className={`grid grid-cols-1 ${isGift ? '' : 'sm:grid-cols-2'} gap-3.5`}>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Party / Buyer Name</label>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {isGift ? 'Person Name (Gift Recipient)' : 'Party / Buyer Name'}
+                  </label>
                   <input
                     type="text"
                     value={partyName}
                     onChange={(e) => setPartyName(e.target.value)}
-                    placeholder="e.g. Ahmed Traders"
+                    placeholder={isGift ? 'e.g. Dr. Arafat / Guest Name' : 'e.g. Ahmed Traders'}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
                   />
                 </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Vehicle Number</label>
-                  <input
-                    type="text"
-                    value={vehicleNumber}
-                    onChange={(e) => setVehicleNumber(e.target.value)}
-                    placeholder="e.g. ABC"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-mono"
-                  />
-                </div>
+                {!isGift && (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Vehicle Number</label>
+                    <input
+                      type="text"
+                      value={vehicleNumber}
+                      onChange={(e) => setVehicleNumber(e.target.value)}
+                      placeholder="e.g. ABC"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-mono"
+                    />
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Online / Bank Payment (PKR)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={onlinePayment}
-                    onChange={(e) => handlePaymentSplitChange(Number(e.target.value), cashPayment)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none font-mono font-semibold text-teal-800"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Cash Payment (PKR)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={cashPayment}
-                    onChange={(e) => handlePaymentSplitChange(onlinePayment, Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-mono font-semibold text-emerald-800"
-                  />
-                </div>
-              </div>
+              {!isGift && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Online / Bank Payment (PKR)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={onlinePayment}
+                        onChange={(e) => handlePaymentSplitChange(Number(e.target.value), cashPayment)}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 outline-none font-mono font-semibold text-teal-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Cash Payment (PKR)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={cashPayment}
+                        onChange={(e) => handlePaymentSplitChange(onlinePayment, Number(e.target.value))}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-mono font-semibold text-emerald-800"
+                      />
+                    </div>
+                  </div>
 
-              {bankAccounts.length > 0 && (
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Deposit Bank Account
-                  </label>
-                  <select
-                    value={bankId}
-                    onChange={(e) => setBankId(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-semibold bg-white"
-                  >
-                    <option value="">Unassigned / General Online</option>
-                    {bankAccounts.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.bankName} — {b.accountTitle}
-                        {b.accountNumber ? ` (${b.accountNumber})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                  {bankAccounts.length > 0 && (
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">
+                        Deposit Bank Account
+                      </label>
+                      <select
+                        value={bankId}
+                        onChange={(e) => setBankId(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-semibold bg-white"
+                      >
+                        <option value="">Unassigned / General Online</option>
+                        {bankAccounts.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.bankName} — {b.accountTitle}
+                            {b.accountNumber ? ` (${b.accountNumber})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
 
-          <div>
-            <label className="block font-bold text-slate-700 mb-1">Total Amount (PKR)</label>
-            <input
-              type="number"
-              step="0.01"
-              min={0}
-              required
-              value={amount}
-              onChange={(e) => {
-                const nextAmt = Number(e.target.value);
-                setAmount(nextAmt);
-                if (isSale && quantity > 0 && nextAmt > 0) {
-                  setUnitPrice(Number((nextAmt / quantity).toFixed(2)));
-                }
-              }}
-              className={`w-full px-3 py-2.5 border border-slate-300 rounded-xl outline-none font-mono font-black text-base ${
-                isSale ? 'text-emerald-800 focus:ring-2 focus:ring-emerald-500' : 'text-rose-700 focus:ring-2 focus:ring-rose-500'
-              }`}
-            />
-          </div>
+          {!isGift && (
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Total Amount (PKR)</label>
+              <input
+                type="number"
+                step="0.01"
+                min={0}
+                required
+                value={amount}
+                onChange={(e) => {
+                  const nextAmt = Number(e.target.value);
+                  setAmount(nextAmt);
+                  if (isSale && quantity > 0 && nextAmt > 0) {
+                    setUnitPrice(Number((nextAmt / quantity).toFixed(2)));
+                  }
+                }}
+                className={`w-full px-3 py-2.5 border border-slate-300 rounded-xl outline-none font-mono font-black text-base ${
+                  isSale ? 'text-emerald-800 focus:ring-2 focus:ring-emerald-500' : 'text-rose-700 focus:ring-2 focus:ring-rose-500'
+                }`}
+              />
+            </div>
+          )}
 
           <div>
             <label className="block font-bold text-slate-700 mb-1">Description &amp; Notes</label>

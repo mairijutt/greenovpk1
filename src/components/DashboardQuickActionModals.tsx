@@ -10,6 +10,7 @@ import {
   Package,
   AlertCircle,
   Zap,
+  Gift,
 } from 'lucide-react';
 import {
   BankAccount,
@@ -53,6 +54,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
 }) => {
   const isSale = initialType === 'Income';
   const [showQuickBankModal, setShowQuickBankModal] = useState(false);
+  const [saleMode, setSaleMode] = useState<'actual' | 'gift'>('actual');
   const [date, setDate] = useState(getTodayDateStr);
   const [head, setHead] = useState<string>(isSale ? 'EGG' : '');
   const [flockName, setFlockName] = useState<string>('');
@@ -110,6 +112,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
 
   useEffect(() => {
     if (isOpen) {
+      setSaleMode('actual');
       setDate(getTodayDateStr());
       setHead(initialType === 'Income' ? 'EGG' : '');
       setFlockName('');
@@ -134,6 +137,8 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
       setFormError(null);
     }
   }, [isOpen, initialType]);
+
+  const isGiftSale = isSale && saleMode === 'gift';
 
   if (!isOpen) return null;
 
@@ -226,11 +231,20 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
       setFormError('Please select a flock / unit.');
       return;
     }
-    if (!head) {
-      setFormError(isSale ? 'Please select a sales category.' : 'Please select an expense head.');
-      return;
-    }
-    if (isSale) {
+    if (isGiftSale) {
+      if (totalEggs <= 0) {
+        setFormError('Please enter gifted egg volume (at least 1 carton, tray, or egg).');
+        return;
+      }
+      if (!partyName.trim()) {
+        setFormError('Please enter the Person Name (Gift Recipient).');
+        return;
+      }
+    } else if (isSale) {
+      if (!head) {
+        setFormError('Please select a sales category.');
+        return;
+      }
       if (head === 'EGG' && totalEggs <= 0) {
         setFormError('Please enter egg dispatch volume (at least 1 carton, tray, or egg).');
         return;
@@ -263,6 +277,10 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
         return;
       }
     } else {
+      if (!head) {
+        setFormError('Please select an expense head.');
+        return;
+      }
       if (!amount || Number(amount) <= 0) {
         setFormError('Please enter a valid Expense Amount (PKR) greater than 0.');
         return;
@@ -283,7 +301,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
 
     let onlinePayment = 0;
     let cashPayment = 0;
-    if (isSale) {
+    if (isSale && !isGiftSale) {
       if (paymentMode === 'Online') {
         onlinePayment = Number(amount);
         cashPayment = 0;
@@ -297,46 +315,55 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
     }
 
     const effectiveBankId =
-      isSale && paymentMode !== 'Cash'
+      isSale && !isGiftSale && paymentMode !== 'Cash'
         ? bankId || (bankAccounts.length > 0 ? bankAccounts[0].id : '')
         : '';
     const matchedBank = bankAccounts.find((b) => String(b.id) === String(effectiveBankId));
 
+    const effectiveHead = isGiftSale ? 'EGG' : head;
     const finalQty = isSale
-      ? head === 'EGG'
+      ? effectiveHead === 'EGG'
         ? totalEggs
         : Number(otherQty) || 1
       : undefined;
 
-    const numAmt = Number(amount) || 0;
-    const computedUnitPrice =
-      isSale && finalQty && finalQty > 0
-        ? Number(unitPrice) > 0
-          ? Number(unitPrice)
-          : Number((numAmt / finalQty).toFixed(2))
-        : undefined;
+    const numAmt = isGiftSale ? 0 : Number(amount) || 0;
+    const computedUnitPrice = isGiftSale
+      ? 0
+      : isSale && finalQty && finalQty > 0
+      ? Number(unitPrice) > 0
+        ? Number(unitPrice)
+        : Number((numAmt / finalQty).toFixed(2))
+      : undefined;
 
     const record: FinancialRecord = {
       id: `${isSale ? 'inc' : 'exp'}-${Date.now()}`,
       trackingId: Number(trackingId),
       type: initialType,
-      category: head,
-      head,
+      category: effectiveHead,
+      head: effectiveHead,
       amount: numAmt,
       totalAmount: numAmt,
+      isGift: isGiftSale,
       date: date || getTodayDateStr(),
       referenceNo,
-      challanNo,
+      challanNo: isGiftSale ? 'GIFT' : challanNo,
       flockId: fid,
       flockName,
       partyName: partyName.trim() || undefined,
-      vehicleNumber: vehicleNumber.trim() || undefined,
+      vehicleNumber: isGiftSale ? 'Gift / F.O.C' : vehicleNumber.trim() || undefined,
       description:
-        description ||
-        (partyName.trim() ? `${head} Sale — ${partyName.trim()}` : `${head}: Manual entry`),
-      notes: description,
+        description.trim() ||
+        (isGiftSale
+          ? `Gift Eggs (F.O.C) — ${partyName.trim()}`
+          : partyName.trim()
+          ? `${effectiveHead} Sale — ${partyName.trim()}`
+          : `${effectiveHead}: Manual entry`),
+      notes: description.trim(),
       status: 'Paid',
-      paymentMethod: isSale
+      paymentMethod: isGiftSale
+        ? 'Gift'
+        : isSale
         ? paymentMode === 'Online'
           ? 'Online / Bank'
           : paymentMode === 'Cash'
@@ -349,11 +376,11 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
       bankName: matchedBank?.bankName || undefined,
       quantity: finalQty,
       unitPrice: computedUnitPrice,
-      cartons: isSale && head === 'EGG' ? Number(cartons) || 0 : undefined,
-      trays: isSale && head === 'EGG' ? Number(trays) || 0 : undefined,
-      looseEggs: isSale && head === 'EGG' ? Number(looseEggs) || 0 : undefined,
-      attachment: attachmentData || null,
-      attachmentName: attachmentName || null,
+      cartons: isSale && effectiveHead === 'EGG' ? Number(cartons) || 0 : undefined,
+      trays: isSale && effectiveHead === 'EGG' ? Number(trays) || 0 : undefined,
+      looseEggs: isSale && effectiveHead === 'EGG' ? Number(looseEggs) || 0 : undefined,
+      attachment: isGiftSale ? null : attachmentData || null,
+      attachmentName: isGiftSale ? null : attachmentName || null,
     };
 
     try {
@@ -411,8 +438,49 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
               </div>
             )}
 
+            {/* Actual Sale vs Gift Sale Toggle */}
+            {isSale && (
+              <div className="grid grid-cols-2 gap-2.5 p-1.5 bg-slate-100 rounded-2xl border border-slate-200/80">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaleMode('actual');
+                    setFormError(null);
+                  }}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    saleMode === 'actual'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                  }`}
+                >
+                  <DollarSign className="w-4 h-4" />
+                  <span>Actual Sale (Priced)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaleMode('gift');
+                    setHead('EGG');
+                    setUnitPrice(0);
+                    setAmount(0);
+                    setOnlineAmount(0);
+                    setCashAmount(0);
+                    setFormError(null);
+                  }}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    saleMode === 'gift'
+                      ? 'bg-purple-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                  }`}
+                >
+                  <Gift className="w-4 h-4" />
+                  <span>Gift Sale (Rs. 0 / F.O.C)</span>
+                </button>
+              </div>
+            )}
+
             {/* Primary Details */}
-            <div className={`grid grid-cols-1 ${isSale ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 sm:gap-5`}>
+            <div className={`grid grid-cols-1 ${isSale && !isGiftSale ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 sm:gap-5`}>
               <UIInput
                 label="Date"
                 type="date"
@@ -441,7 +509,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
                 <option value="Unit 3">Unit 3 (Flock 10)</option>
               </UISelect>
 
-              {isSale && (
+              {isSale && !isGiftSale && (
                 <UISelect
                   label="Sales Category / Head"
                   required
@@ -460,12 +528,12 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
               )}
             </div>
 
-            {/* Dynamic Egg Volume Counter (appears whenever EGG is selected on Sales form) */}
-            {isSale && head === 'EGG' && (
-              <div className="p-4 sm:p-5 bg-sky-50/50 rounded-2xl border border-sky-200/80 shadow-2xs space-y-3">
+            {/* Dynamic Egg Volume Counter (appears whenever EGG is selected on Sales form or in Gift mode) */}
+            {isSale && (head === 'EGG' || isGiftSale) && (
+              <div className={`p-4 sm:p-5 rounded-2xl border shadow-2xs space-y-3 ${isGiftSale ? 'bg-purple-50/50 border-purple-200/80' : 'bg-sky-50/50 border-sky-200/80'}`}>
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-sky-900">
-                    Egg Dispatch Counter
+                  <span className={`text-[11px] font-black uppercase tracking-wider ${isGiftSale ? 'text-purple-900' : 'text-sky-900'}`}>
+                    {isGiftSale ? 'Gifted Eggs Dispatch (Zero Price / F.O.C)' : 'Egg Dispatch Counter'}
                   </span>
                   <span className="text-[11px] font-semibold text-sky-700">
                     1 Carton = 360 Eggs • 1 Tray = 30 Eggs
@@ -568,8 +636,9 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
               </div>
             )}
 
-            {/* Pricing & Amount */}
-            {isSale ? (
+            {/* Pricing & Amount (hidden for Gift Sale) */}
+            {!isGiftSale && (
+              isSale ? (
               <div className={`grid grid-cols-1 ${head !== 'EGG' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 sm:gap-5`}>
                 {head !== 'EGG' && (
                   <UIInput
@@ -689,16 +758,17 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
                   }}
                 />
               </div>
+            )
             )}
 
-            {/* Party Name & Vehicle Number (Sales) */}
+            {/* Person / Party Name & Vehicle Number (Sales) */}
             {isSale && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+              <div className={`grid grid-cols-1 ${isGiftSale ? '' : 'sm:grid-cols-2'} gap-4 sm:gap-5`}>
                 <UIInput
-                  label="Party / Buyer Name"
+                  label={isGiftSale ? 'Person Name (Gift Recipient)' : 'Party / Buyer Name'}
                   type="text"
                   required
-                  placeholder="e.g. Ahmed Traders / Bismillah Eggs"
+                  placeholder={isGiftSale ? 'e.g. Dr. Arafat / Guest Name' : 'e.g. Ahmed Traders / Bismillah Eggs'}
                   value={partyName}
                   onChange={(e) => {
                     setPartyName(e.target.value);
@@ -706,18 +776,20 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
                   }}
                 />
 
-                <UIInput
-                  label="Vehicle Number (Optional)"
-                  type="text"
-                  placeholder="e.g. MN-1234 or ABC"
-                  value={vehicleNumber}
-                  onChange={(e) => setVehicleNumber(e.target.value)}
-                />
+                {!isGiftSale && (
+                  <UIInput
+                    label="Vehicle Number (Optional)"
+                    type="text"
+                    placeholder="e.g. MN-1234 or ABC"
+                    value={vehicleNumber}
+                    onChange={(e) => setVehicleNumber(e.target.value)}
+                  />
+                )}
               </div>
             )}
 
             {/* Payment Channel & Deposit Bank */}
-            {isSale && (
+            {isSale && !isGiftSale && (
               <div className="p-4 sm:p-5 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-3.5">
                 <UISelect
                   label="Payment Channel / Receipt Method"
@@ -817,32 +889,36 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
               </div>
             )}
 
-            {/* Challan & Ref Numbers */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
-              <UIInput
-                label="Challan / Voucher No"
-                required
-                placeholder="Enter Challan / Voucher No"
-                value={challanNo}
-                onChange={(e) => {
-                  setChallanNo(e.target.value);
-                  setFormError(null);
-                }}
-              />
-              <UIInput
-                label="Invoice / Ref No (Auto-generated)"
-                value={referenceNo}
-                readOnly
-                tabIndex={-1}
-                className="bg-slate-100 focus:bg-slate-100 text-slate-600 font-mono cursor-not-allowed select-none"
-              />
-            </div>
+            {/* Challan & Ref Numbers (hidden for Gift Sale) */}
+            {!isGiftSale && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+                <UIInput
+                  label="Challan / Voucher No"
+                  required
+                  placeholder="Enter Challan / Voucher No"
+                  value={challanNo}
+                  onChange={(e) => {
+                    setChallanNo(e.target.value);
+                    setFormError(null);
+                  }}
+                />
+                <UIInput
+                  label="Invoice / Ref No (Auto-generated)"
+                  value={referenceNo}
+                  readOnly
+                  tabIndex={-1}
+                  className="bg-slate-100 focus:bg-slate-100 text-slate-600 font-mono cursor-not-allowed select-none"
+                />
+              </div>
+            )}
 
             <UITextarea
-              label={isSale ? 'Description & Notes (Optional)' : 'Description & Notes'}
+              label={isGiftSale ? 'Notes / Remarks (Optional)' : isSale ? 'Description & Notes (Optional)' : 'Description & Notes'}
               required={!isSale}
               placeholder={
-                isSale
+                isGiftSale
+                  ? 'e.g. Complimentary gift cartons (F.O.C)'
+                  : isSale
                   ? 'e.g. Grade A commercial eggs dispatched via refrigerated van'
                   : 'e.g. Cardboard 16 number 30 bundle, feed bags, generator fuel etc.'
               }
@@ -853,59 +929,61 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
               }}
             />
 
-            <div className="space-y-2 pt-1">
-              <label className="block text-xs font-semibold text-slate-700">
-                Attach Voucher / Receipt / Slip (Image or PDF)
-              </label>
-              {attachmentName ? (
-                <div className="flex items-center justify-between p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
-                  <div className="flex items-center space-x-2.5 truncate">
-                    {attachmentData?.startsWith('data:image') ? (
-                      <img
-                        src={attachmentData}
-                        alt="Slip Preview"
-                        className="w-9 h-9 rounded object-cover border border-emerald-200"
-                      />
-                    ) : (
-                      <FileText className="w-6 h-6 text-emerald-600 flex-shrink-0" />
-                    )}
-                    <div className="truncate">
-                      <p className="text-xs font-bold text-emerald-950 truncate">{attachmentName}</p>
-                      <p className="text-[10px] text-emerald-600 font-medium">Slip document attached</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttachmentData(null);
-                      setAttachmentName('');
-                    }}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
-                    title="Remove attachment"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ) : (
-                <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-slate-200 hover:border-emerald-400 rounded-xl cursor-pointer bg-slate-50/70 hover:bg-emerald-50/20 transition-all">
-                  <div className="flex items-center space-x-2 text-slate-600">
-                    <UploadCloud className="w-4 h-4 text-emerald-600" />
-                    <span className="text-xs font-semibold text-slate-700">
-                      Upload Challan / Invoice / Bank Slip
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-slate-400 mt-1">
-                    JPG, PNG, WEBP or PDF file format
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*,application/pdf"
-                    className="hidden"
-                    onChange={handleAttachmentChange}
-                  />
+            {!isGiftSale && (
+              <div className="space-y-2 pt-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Attach Voucher / Receipt / Slip (Image or PDF)
                 </label>
-              )}
-            </div>
+                {attachmentName ? (
+                  <div className="flex items-center justify-between p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                    <div className="flex items-center space-x-2.5 truncate">
+                      {attachmentData?.startsWith('data:image') ? (
+                        <img
+                          src={attachmentData}
+                          alt="Slip Preview"
+                          className="w-9 h-9 rounded object-cover border border-emerald-200"
+                        />
+                      ) : (
+                        <FileText className="w-6 h-6 text-emerald-600 flex-shrink-0" />
+                      )}
+                      <div className="truncate">
+                        <p className="text-xs font-bold text-emerald-950 truncate">{attachmentName}</p>
+                        <p className="text-[10px] text-emerald-600 font-medium">Slip document attached</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachmentData(null);
+                        setAttachmentName('');
+                      }}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                      title="Remove attachment"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-slate-200 hover:border-emerald-400 rounded-xl cursor-pointer bg-slate-50/70 hover:bg-emerald-50/20 transition-all">
+                    <div className="flex items-center space-x-2 text-slate-600">
+                      <UploadCloud className="w-4 h-4 text-emerald-600" />
+                      <span className="text-xs font-semibold text-slate-700">
+                        Upload Challan / Invoice / Bank Slip
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-slate-400 mt-1">
+                      JPG, PNG, WEBP or PDF file format
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      className="hidden"
+                      onChange={handleAttachmentChange}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
 
             <div className="flex justify-end space-x-3 pt-4 border-t border-slate-100">
               <UIButton type="button" variant="secondary" onClick={onClose}>
@@ -914,6 +992,8 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
               <UIButton type="submit" variant={isSale ? 'primary' : 'danger'} disabled={isSaving}>
                 {isSaving
                   ? 'Saving...'
+                  : isGiftSale
+                  ? 'Save Gift Egg Record'
                   : isSale
                   ? 'Save Sale Record'
                   : 'Save Expense Voucher'}

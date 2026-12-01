@@ -242,6 +242,16 @@ async function runInitialization(): Promise<void> {
     await setMeta('perf_indexes_v1');
   }
 
+  if (!(await hasMeta('sale_gift_v1'))) {
+    await pool.query(`
+      ALTER TABLE public."Sale" ADD COLUMN IF NOT EXISTS "isGift" boolean NOT NULL DEFAULT false;
+      UPDATE public."Sale"
+      SET "isGift" = true
+      WHERE head = 'EGG' AND "totalAmount" = 0 AND "itemsSold" > 0 AND "isGift" = false;
+    `);
+    await setMeta('sale_gift_v1');
+  }
+
   // 4. One-Time Idempotent Seeding (only when empty & not previously seeded)
   // 4a. Users
   if (!(await hasMeta('users_seeded_v1'))) {
@@ -1090,8 +1100,15 @@ export async function fetchAllSales() {
     const dIso = r.saleDate ? new Date(r.saleDate).toISOString() : new Date().toISOString();
     const qty = Number(r.itemsSold || 0);
     const totalAmount = Number(r.totalAmount || 0);
-    const rate = r.rate !== null && r.rate !== undefined ? Number(r.rate) : (qty > 0 ? Number((totalAmount / qty).toFixed(2)) : 0);
     const uiHead = normalizeSaleHeadForUi(r.head);
+    const isGift = Boolean(r.isGift) || (uiHead === 'EGG' && totalAmount === 0 && qty > 0);
+    const rate = isGift
+      ? 0
+      : r.rate !== null && r.rate !== undefined
+      ? Number(r.rate)
+      : qty > 0
+      ? Number((totalAmount / qty).toFixed(2))
+      : 0;
     return {
       id: r.id,
       clientId: r.clientId || undefined,
@@ -1103,24 +1120,25 @@ export async function fetchAllSales() {
       quantity: qty,
       unitPrice: rate,
       rate,
+      isGift,
       attachment: r.attachment || null,
       head: uiHead,
       category: uiHead,
       totalAmount,
       amount: totalAmount,
       notes: r.notes || '',
-      description: r.notes || `${uiHead} Sale`,
+      description: r.notes || (isGift ? `Gift Eggs — ${r.partyName || 'Recipient'}` : `${uiHead} Sale`),
       grade: r.grade || 'standard',
       averageWeight: Number(r.averageWeight || 60),
-      cashPayment: Number(r.cashPayment || 0),
-      onlinePayment: Number(r.onlinePayment || 0),
-      partyName: r.partyName || 'Market',
-      vehicleNumber: r.vehicleNumber || 'Direct',
+      cashPayment: isGift ? 0 : Number(r.cashPayment || 0),
+      onlinePayment: isGift ? 0 : Number(r.onlinePayment || 0),
+      partyName: r.partyName || (isGift ? 'Gift Recipient' : 'Market'),
+      vehicleNumber: r.vehicleNumber || (isGift ? 'Gift / F.O.C' : 'Direct'),
       weight: r.weight,
-      challanNo: r.challanNo || '0',
-      bankId: r.bankId || undefined,
-      bankName: r.bankName || undefined,
-      paymentMethod: r.paymentMethod || undefined,
+      challanNo: r.challanNo || (isGift ? 'GIFT' : '0'),
+      bankId: isGift ? undefined : r.bankId || undefined,
+      bankName: isGift ? undefined : r.bankName || undefined,
+      paymentMethod: isGift ? 'Gift' : r.paymentMethod || undefined,
       cartons: r.cartons ?? undefined,
       trays: r.trays ?? undefined,
       looseEggs: r.looseEggs ?? undefined,
@@ -1167,24 +1185,58 @@ export async function upsertSale(
     }
   }
 
-  const head = normalizeSaleHeadForDb(sale.head || sale.saleHead || sale.category || prev.head);
+  const rawHead = normalizeSaleHeadForDb(sale.head || sale.saleHead || sale.category || prev.head);
   const fid = flockIdFromInput(sale.flockId ?? prev.flockId, sale.flockName);
   const itemsSold = Math.round(Number(sale.itemsSold ?? sale.quantity ?? prev.itemsSold ?? 0));
-  const totalAmount = Number(sale.totalAmount ?? sale.amount ?? prev.totalAmount ?? 0);
-  const rate = sale.rate !== undefined ? Number(sale.rate) : sale.unitPrice !== undefined ? Number(sale.unitPrice) : prev.rate !== undefined && prev.rate !== null ? Number(prev.rate) : (itemsSold > 0 ? Number((totalAmount / itemsSold).toFixed(2)) : 0);
-  const cashPayment = Math.round(Number(sale.cashPayment ?? prev.cashPayment ?? 0));
-  const onlinePayment = Math.round(Number(sale.onlinePayment ?? (sale.totalAmount !== undefined || sale.amount !== undefined || sale.cashPayment !== undefined ? (totalAmount - cashPayment) : prev.onlinePayment ?? (totalAmount - cashPayment))));
+  const rawTotalAmount = Number(sale.totalAmount ?? sale.amount ?? prev.totalAmount ?? 0);
+  const isGift =
+    sale.isGift !== undefined
+      ? Boolean(sale.isGift)
+      : prev.isGift !== undefined && sale.totalAmount === undefined && sale.amount === undefined
+      ? Boolean(prev.isGift)
+      : String(sale.paymentMethod || '').toLowerCase() === 'gift' ||
+        (rawHead === 'EGG' && rawTotalAmount === 0 && itemsSold > 0);
+
+  const head = isGift ? 'EGG' : rawHead;
+  const totalAmount = isGift ? 0 : rawTotalAmount;
+  const rate = isGift
+    ? 0
+    : sale.rate !== undefined
+    ? Number(sale.rate)
+    : sale.unitPrice !== undefined
+    ? Number(sale.unitPrice)
+    : prev.rate !== undefined && prev.rate !== null
+    ? Number(prev.rate)
+    : itemsSold > 0
+    ? Number((totalAmount / itemsSold).toFixed(2))
+    : 0;
+  const cashPayment = isGift ? 0 : Math.round(Number(sale.cashPayment ?? prev.cashPayment ?? 0));
+  const onlinePayment = isGift
+    ? 0
+    : Math.round(
+        Number(
+          sale.onlinePayment ??
+            (sale.totalAmount !== undefined || sale.amount !== undefined || sale.cashPayment !== undefined
+              ? totalAmount - cashPayment
+              : prev.onlinePayment ?? totalAmount - cashPayment)
+        )
+      );
   const rawDate = sale.saleDate ?? sale.date ?? prev.saleDate;
   const dateIso = rawDate ? new Date(rawDate).toISOString() : new Date().toISOString();
   const notes = sale.notes ?? sale.description ?? prev.notes ?? '';
-  const partyName = sale.partyName ?? prev.partyName ?? 'Market';
-  const vehicleNumber = sale.vehicleNumber ?? prev.vehicleNumber ?? 'Direct';
-  const challanNo = String(sale.challanNo ?? sale.referenceNo ?? prev.challanNo ?? '0');
+  const partyName = sale.partyName ?? prev.partyName ?? (isGift ? 'Gift Recipient' : 'Market');
+  const vehicleNumber = sale.vehicleNumber ?? prev.vehicleNumber ?? (isGift ? 'Gift / F.O.C' : 'Direct');
+  const challanNo = isGift
+    ? String(sale.challanNo ?? sale.referenceNo ?? prev.challanNo ?? 'GIFT')
+    : String(sale.challanNo ?? sale.referenceNo ?? prev.challanNo ?? '0');
+  const bankId = isGift ? null : sale.bankId ?? prev.bankId ?? null;
+  const bankName = isGift ? null : sale.bankName ?? prev.bankName ?? null;
+  const paymentMethod = isGift ? 'Gift' : sale.paymentMethod ?? prev.paymentMethod ?? null;
 
   if (targetId > 0) {
     const res = await pool.query(
-      `INSERT INTO public."Sale" (id, "saleDate", "flockId", "itemsSold", attachment, head, "totalAmount", notes, "cashPayment", "onlinePayment", "partyName", "vehicleNumber", "challanNo", "clientId", rate, "bankId", "bankName", "paymentMethod", cartons, trays, "looseEggs", "createdAt", "updatedAt")
-       VALUES ($1,$2,$3,$4,$5,$6::"Sale_Head",$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW(),NOW())
+      `INSERT INTO public."Sale" (id, "saleDate", "flockId", "itemsSold", attachment, head, "totalAmount", notes, "cashPayment", "onlinePayment", "partyName", "vehicleNumber", "challanNo", "clientId", rate, "bankId", "bankName", "paymentMethod", cartons, trays, "looseEggs", "isGift", "createdAt", "updatedAt")
+       VALUES ($1,$2,$3,$4,$5,$6::"Sale_Head",$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,NOW(),NOW())
        ON CONFLICT (id) DO UPDATE SET
          "saleDate" = EXCLUDED."saleDate",
          "flockId" = EXCLUDED."flockId",
@@ -1206,27 +1258,30 @@ export async function upsertSale(
          cartons = EXCLUDED.cartons,
          trays = EXCLUDED.trays,
          "looseEggs" = EXCLUDED."looseEggs",
+         "isGift" = EXCLUDED."isGift",
          "updatedAt" = NOW()
        RETURNING *`,
       [
         targetId, dateIso, fid, itemsSold, sale.attachment || null, head, totalAmount, notes,
         cashPayment, onlinePayment, partyName, vehicleNumber, challanNo, clientId || prev.clientId || null,
-        rate, sale.bankId ?? prev.bankId ?? null, sale.bankName ?? prev.bankName ?? null, sale.paymentMethod ?? prev.paymentMethod ?? null,
+        rate, bankId, bankName, paymentMethod,
         sale.cartons ?? prev.cartons ?? null, sale.trays ?? prev.trays ?? null, sale.looseEggs ?? prev.looseEggs ?? null,
+        isGift,
       ]
     );
     await alignSequence('Sale');
     return res.rows[0];
   } else {
     const res = await pool.query(
-      `INSERT INTO public."Sale" ("saleDate", "flockId", "itemsSold", attachment, head, "totalAmount", notes, "cashPayment", "onlinePayment", "partyName", "vehicleNumber", "challanNo", "clientId", rate, "bankId", "bankName", "paymentMethod", cartons, trays, "looseEggs", "createdAt", "updatedAt")
-       VALUES ($1,$2,$3,$4,$5::"Sale_Head",$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,NOW(),NOW())
+      `INSERT INTO public."Sale" ("saleDate", "flockId", "itemsSold", attachment, head, "totalAmount", notes, "cashPayment", "onlinePayment", "partyName", "vehicleNumber", "challanNo", "clientId", rate, "bankId", "bankName", "paymentMethod", cartons, trays, "looseEggs", "isGift", "createdAt", "updatedAt")
+       VALUES ($1,$2,$3,$4,$5::"Sale_Head",$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW(),NOW())
        RETURNING *`,
       [
         dateIso, fid, itemsSold, sale.attachment || null, head, totalAmount, notes,
         cashPayment, onlinePayment, partyName, vehicleNumber, challanNo, clientId,
-        rate, sale.bankId || null, sale.bankName || null, sale.paymentMethod || null,
+        rate, bankId, bankName, paymentMethod,
         sale.cartons ?? null, sale.trays ?? null, sale.looseEggs ?? null,
+        isGift,
       ]
     );
     return res.rows[0];
