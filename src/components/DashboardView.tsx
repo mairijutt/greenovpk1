@@ -87,6 +87,7 @@ interface DashboardViewProps {
   onOpenRecordModal: (type: 'egg' | 'mortality' | 'feed') => void;
   onNavigateTab: (tab: any) => void;
   canViewFinancials?: boolean;
+  canAddTransactions?: boolean;
   canViewReports?: boolean;
 }
 
@@ -106,8 +107,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenRecordModal,
   onNavigateTab,
   canViewFinancials = true,
+  canAddTransactions,
   canViewReports = true,
 }) => {
+  const canCreateSaleOrExpense = canAddTransactions ?? canViewFinancials;
   // Dynamic current operational date (e.g., 2026-11-12)
   const getTodayDateStr = () => {
     const now = new Date();
@@ -844,7 +847,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             >
               + Log Feed &amp; Water
             </button>
-            {canViewFinancials && onAddTransaction && (
+            {(canViewFinancials || canCreateSaleOrExpense) && onAddTransaction && (
               <>
                 <button
                   type="button"
@@ -2305,14 +2308,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </section>
 
       {/* Dashboard Quick Action Modals (Add Sale, Record Expense, Add Stock Record) */}
-      {canViewFinancials && onAddTransaction && (
+      {(canViewFinancials || canCreateSaleOrExpense) && onAddTransaction && (
         <DashboardTransactionModal
           isOpen={quickActionModal === 'sale' || quickActionModal === 'expense'}
           initialType={quickActionModal === 'expense' ? 'Expense' : 'Income'}
           bankAccounts={bankAccounts}
           onClose={() => setQuickActionModal(null)}
           onAddTransaction={onAddTransaction}
-          onAddBank={onAddBank}
+          onAddBank={canViewFinancials ? onAddBank : undefined}
           onSuccessToast={showQuickToast}
         />
       )}

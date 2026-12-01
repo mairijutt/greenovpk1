@@ -273,8 +273,8 @@ function maskPowerFinancials(item: any) {
 const dummyChallan = (_req: Request, res: Response) => {
   res.json({ message: 'success', data: { url: '/assets/favicon-DwnAFEdf.png' } });
 };
-apiRouter.post('/expenses/upload-challan', requireFinancialAccess, dummyChallan);
-apiRouter.post('/sales/upload-challan', requireFinancialAccess, dummyChallan);
+apiRouter.post('/expenses/upload-challan', dummyChallan);
+apiRouter.post('/sales/upload-challan', dummyChallan);
 apiRouter.post('/stocks/upload-challan', dummyChallan);
 
 // ==========================================
@@ -1073,9 +1073,27 @@ apiRouter.get(
 
 apiRouter.post(
   ['/expense', '/expenses'],
-  requireFinancialAccess,
   asyncHandler(async (req, res) => {
-    const saved = await upsertExpense(req.body || {});
+    const perms = getRolePermissions(req.authUser?.role);
+    if (!perms.canAddTransactions) {
+      return res.status(403).json({ message: 'Forbidden: You do not have permission to record expenses.' });
+    }
+    const rawBody = req.body || {};
+    const amt = Number(rawBody.expenseCost ?? rawBody.amount ?? rawBody.cost ?? 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      return res.status(400).json({ message: 'Expense amount must be greater than 0.' });
+    }
+    // Non-Super-Admin accounts can strictly create new expense vouchers only (no overwriting existing IDs)
+    const payload = perms.canEdit
+      ? rawBody
+      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(rawBody);
+    if (!perms.canEdit && payload.clientId) {
+      const existing = await pool.query('SELECT id FROM public."Expense" WHERE "clientId" = $1 LIMIT 1', [String(payload.clientId)]);
+      if (existing.rows.length > 0) {
+        return res.status(403).json({ message: 'Forbidden: Only Super Administrators can modify existing expense records.' });
+      }
+    }
+    const saved = await upsertExpense(payload);
     res.json({ message: 'success', data: saved });
   })
 );
@@ -1232,9 +1250,27 @@ apiRouter.get(
 
 apiRouter.post(
   ['/sale', '/sales'],
-  requireFinancialAccess,
   asyncHandler(async (req, res) => {
-    const saved = await upsertSale(req.body || {});
+    const perms = getRolePermissions(req.authUser?.role);
+    if (!perms.canAddTransactions) {
+      return res.status(403).json({ message: 'Forbidden: You do not have permission to record sales.' });
+    }
+    const rawBody = req.body || {};
+    const amt = Number(rawBody.totalAmount ?? rawBody.amount ?? 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      return res.status(400).json({ message: 'Total sale amount must be greater than 0.' });
+    }
+    // Non-Super-Admin accounts can strictly create new sale vouchers only (no overwriting existing IDs)
+    const payload = perms.canEdit
+      ? rawBody
+      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(rawBody);
+    if (!perms.canEdit && payload.clientId) {
+      const existing = await pool.query('SELECT id FROM public."Sale" WHERE "clientId" = $1 LIMIT 1', [String(payload.clientId)]);
+      if (existing.rows.length > 0) {
+        return res.status(403).json({ message: 'Forbidden: Only Super Administrators can modify existing sale records.' });
+      }
+    }
+    const saved = await upsertSale(payload);
     res.json({ message: 'success', data: saved });
   })
 );
@@ -1462,6 +1498,19 @@ apiRouter.get(
 // ==========================================
 // 15. Bank Accounts CRUD
 // ==========================================
+apiRouter.get(
+  '/banks/options',
+  asyncHandler(async (_req, res) => {
+    const items = await fetchAllBanks();
+    const safeOptions = items.map((b) => ({
+      id: b.id,
+      bankName: b.bankName,
+      accountTitle: b.accountTitle,
+    }));
+    res.json({ message: 'success', data: { items: safeOptions } });
+  })
+);
+
 apiRouter.get(
   '/banks',
   requireFinancialAccess,

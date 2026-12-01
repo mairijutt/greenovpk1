@@ -66,6 +66,7 @@ export interface RolePermissions {
   canAdd: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  canAddTransactions: boolean;
   canViewFinancials: boolean;
   canViewSalaries: boolean;
   canViewReports: boolean;
@@ -90,6 +91,7 @@ export function getRolePermissions(role?: string | null): RolePermissions {
     canAdd: true,
     canEdit: isSuperAdmin,
     canDelete: isSuperAdmin,
+    canAddTransactions: true,
     canViewFinancials: isSuperAdmin || isAdmin,
     canViewSalaries: isSuperAdmin || isAdmin,
     canViewReports: isSuperAdmin || isAdmin,

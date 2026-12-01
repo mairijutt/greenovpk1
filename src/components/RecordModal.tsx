@@ -42,7 +42,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
 
   // Feed fields
   const [feedType, setFeedType] = useState('');
-  const [feedQuantity, setFeedQuantity] = useState<number | ''>(0);
+  const [feedBags, setFeedBags] = useState<number | ''>(0);
   const [waterLiters, setWaterLiters] = useState<number | ''>(0);
 
   // Mortality fields
@@ -71,7 +71,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         setEggNotes('');
       } else if (type === 'feed') {
         setFeedType('');
-        setFeedQuantity(0);
+        setFeedBags(0);
         setWaterLiters(0);
       } else if (type === 'mortality') {
         setDeaths(0);
@@ -119,6 +119,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const birdCount = matchedFlock ? matchedFlock.currentCount || 25000 : selectedFlock.currentCount || 25000;
   const layingRate = matchedFlock && birdCount > 0 ? ((totalEggs / birdCount) * 100).toFixed(1) : '0.0';
   const brokenRate = totalEggs > 0 ? (((Number(damaged) || 0) / totalEggs) * 100).toFixed(2) : '0.00';
+  const feedKgComputed = Number(((Number(feedBags) || 0) * 50).toFixed(2));
+  const feedGramsComputed = matchedFlock && birdCount > 0 ? ((feedKgComputed * 1000) / birdCount).toFixed(1) : '0.0';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,8 +181,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         setFormError('Please enter the Feed Formulation / Brand.');
         return;
       }
-      if (!feedQuantity || Number(feedQuantity) <= 0) {
-        setFormError('Please enter Feed Weight (Kg) greater than 0.');
+      if (!feedBags || Number(feedBags) <= 0) {
+        setFormError('Please enter Number of Feed Bags greater than 0 (1 Bag = 50 Kg).');
         return;
       }
       if (waterLiters === '' || Number(waterLiters) <= 0) {
@@ -189,9 +191,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       }
 
       const fBirdCount = matchedFlock.currentCount || 25000;
-      const qtyKg = Number(feedQuantity);
+      const bags = Number(feedBags);
+      const qtyKg = Number((bags * 50).toFixed(2));
       const gramsPerBird = Number(((qtyKg * 1000) / fBirdCount).toFixed(1));
-      const bags = Math.round(qtyKg / 50);
       onAddFeed({
         id: `feed-${Date.now()}`,
         flockId: matchedFlock.id,
@@ -199,7 +201,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         date: recordDate,
         feedType: feedType.trim(),
         feedQuantityKg: qtyKg,
-        bags,
+        bags: Math.round(bags),
         gramsPerBird: isNaN(gramsPerBird) ? 118 : gramsPerBird,
         waterIntakeLiters: Number(waterLiters),
         fcrEstimate: 1.95,
@@ -653,42 +655,76 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 />
 
                 <div className="grid grid-cols-2 gap-3">
-                  <UIInput
-                    label="Feed Weight (Kg)"
-                    type="number"
-                    min="0"
-                    required
-                    value={feedQuantity}
-                    onFocus={() => {
-                      if (Number(feedQuantity) === 0) setFeedQuantity('');
-                    }}
-                    onBlur={() => {
-                      if (feedQuantity === '') setFeedQuantity(0);
-                    }}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setFeedQuantity(raw === '' ? '' : Math.max(0, Number(raw) || 0));
-                      setFormError(null);
-                    }}
-                  />
-                  <UIInput
-                    label="Water Intake (Liters)"
-                    type="number"
-                    min="0"
-                    required
-                    value={waterLiters}
-                    onFocus={() => {
-                      if (Number(waterLiters) === 0) setWaterLiters('');
-                    }}
-                    onBlur={() => {
-                      if (waterLiters === '') setWaterLiters(0);
-                    }}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setWaterLiters(raw === '' ? '' : Math.max(0, Number(raw) || 0));
-                      setFormError(null);
-                    }}
-                  />
+                  <div>
+                    <UIInput
+                      label="Feed Bags (1 Bag = 50 Kg)"
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="e.g. 58"
+                      required
+                      value={feedBags}
+                      onFocus={() => {
+                        if (Number(feedBags) === 0) setFeedBags('');
+                      }}
+                      onBlur={() => {
+                        if (feedBags === '') setFeedBags(0);
+                      }}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setFeedBags(raw === '' ? '' : Math.max(0, Number(raw) || 0));
+                        setFormError(null);
+                      }}
+                    />
+                    <span className="text-[11px] font-semibold text-amber-800 mt-1 block font-mono">
+                      = {feedKgComputed.toLocaleString()} Kg ({Number(feedBags) || 0} × 50 Kg)
+                    </span>
+                  </div>
+                  <div>
+                    <UIInput
+                      label="Water Intake (Liters)"
+                      type="number"
+                      min="0"
+                      required
+                      value={waterLiters}
+                      onFocus={() => {
+                        if (Number(waterLiters) === 0) setWaterLiters('');
+                      }}
+                      onBlur={() => {
+                        if (waterLiters === '') setWaterLiters(0);
+                      }}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setWaterLiters(raw === '' ? '' : Math.max(0, Number(raw) || 0));
+                        setFormError(null);
+                      }}
+                    />
+                    <span className="text-[11px] text-slate-500 mt-1 block font-mono">
+                      {feedKgComputed > 0 ? `${(Number(waterLiters || 0) / feedKgComputed).toFixed(2)} L / Kg feed` : 'Daily water meter total'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Live Feed Conversion & Bag Summary */}
+                <div className="p-3 bg-amber-50/70 rounded-xl border border-amber-200/80 grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2 bg-white rounded-lg border border-amber-100">
+                    <span className="text-[10px] text-slate-500 font-semibold block uppercase">Feed Bags</span>
+                    <span className="font-mono font-black text-amber-800 text-sm">
+                      {(Number(feedBags) || 0).toLocaleString()} <span className="text-[10px] font-normal text-slate-500">bags</span>
+                    </span>
+                  </div>
+                  <div className="p-2 bg-white rounded-lg border border-amber-100">
+                    <span className="text-[10px] text-slate-500 font-semibold block uppercase">Total Weight</span>
+                    <span className="font-mono font-black text-slate-900 text-sm">
+                      {feedKgComputed.toLocaleString()} <span className="text-[10px] font-normal text-slate-500">kg</span>
+                    </span>
+                  </div>
+                  <div className="p-2 bg-white rounded-lg border border-amber-100">
+                    <span className="text-[10px] text-slate-500 font-semibold block uppercase">Per Bird</span>
+                    <span className="font-mono font-black text-emerald-700 text-sm">
+                      {feedGramsComputed} <span className="text-[10px] font-normal text-slate-500">g</span>
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex justify-end space-x-2.5 pt-4 border-t border-slate-100">

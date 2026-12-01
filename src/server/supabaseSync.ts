@@ -1560,8 +1560,9 @@ export async function upsertConsumption(c: any, explicitId?: number | string) {
   }
 
   const fid = flockIdFromInput(c.flockId ?? prev.flockId, c.flockName);
-  const bags = Number(c.bags ?? c.feedConsumed ?? (c.feedQuantityKg !== undefined ? Math.round(Number(c.feedQuantityKg) / 50) : prev.bags ?? 0));
-  const feedKg = Number(c.feedQuantityKg ?? c.feedQuantity ?? (c.bags !== undefined || c.feedConsumed !== undefined ? bags * 50 : prev.feedQuantity ?? bags * 50));
+  const rawBags = Number(c.bags ?? c.feedConsumed ?? (c.feedQuantityKg !== undefined ? Number(c.feedQuantityKg) / 50 : prev.bags ?? 0));
+  const bags = Math.round(rawBags);
+  const feedKg = Number(c.feedQuantityKg ?? c.feedQuantity ?? (c.bags !== undefined || c.feedConsumed !== undefined ? rawBags * 50 : prev.feedQuantity ?? bags * 50));
   const water = Number(c.waterIntakeLiters ?? c.waterConsumed ?? c.waterConsumption ?? c.waterIntake ?? prev.waterIntake ?? 0);
   const rawDate = c.date ?? c.consumptionDate ?? prev.date;
   const dateIso = rawDate ? new Date(rawDate).toISOString() : new Date().toISOString();

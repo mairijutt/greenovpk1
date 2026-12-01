@@ -594,7 +594,11 @@ export default function App() {
       ] = await Promise.allSettled([
         apiFetch('/api/flocks'),
         activePerms.canViewFarms ? apiFetch('/api/farms') : rejected,
-        activePerms.canViewFinancials ? apiFetch('/api/banks') : rejected,
+        activePerms.canViewFinancials
+          ? apiFetch('/api/banks')
+          : activePerms.canAddTransactions
+          ? apiFetch('/api/banks/options')
+          : rejected,
         apiFetch('/api/egg-productions?limit=5000'),
         apiFetch('/api/daily-consumptions?limit=5000'),
         apiFetch('/api/bird-health?limit=5000'),
@@ -662,13 +666,15 @@ export default function App() {
         } catch {}
       }
 
-      // 3. Bank Accounts
+      // 3. Bank Accounts (full list for Admin/Super Admin; safe non-balance options for Supervisor)
       if (banksRes.status === 'fulfilled' && Array.isArray(banksRes.value?.data?.items)) {
         const remoteBanks: BankAccount[] = banksRes.value.data.items;
         setBankAccounts(remoteBanks);
-        try {
-          localStorage.setItem('greenova_banks_v1', JSON.stringify(remoteBanks));
-        } catch {}
+        if (activePerms.canViewFinancials) {
+          try {
+            localStorage.setItem('greenova_banks_v1', JSON.stringify(remoteBanks));
+          } catch {}
+        }
       }
 
       // 4. Egg Productions
@@ -1724,11 +1730,13 @@ export default function App() {
         ...record,
         trackingId: canonicalTrackingId,
       };
-      const nextFinancials = [savedRecord, ...financials];
-      setFinancials(nextFinancials);
-      try {
-        localStorage.setItem('greenova_financials_v3', JSON.stringify(nextFinancials));
-      } catch {}
+      if (perms.canViewFinancials) {
+        const nextFinancials = [savedRecord, ...financials];
+        setFinancials(nextFinancials);
+        try {
+          localStorage.setItem('greenova_financials_v3', JSON.stringify(nextFinancials));
+        } catch {}
+      }
 
       triggerSavedRefresh(
         `${isExp ? 'Expense record' : 'Sale record'} (Rs. ${Number(record.amount).toLocaleString()}) saved. Refreshing page...`
@@ -2391,14 +2399,15 @@ export default function App() {
               consumptionLogs={consumptionLogs}
               financials={perms.canViewFinancials ? financials : []}
               inventory={inventory}
-              bankAccounts={perms.canViewFinancials ? bankAccounts : []}
-              onAddTransaction={perms.canViewFinancials ? handleAddTransaction : undefined}
+              bankAccounts={perms.canViewFinancials || perms.canAddTransactions ? bankAccounts : []}
+              onAddTransaction={perms.canViewFinancials || perms.canAddTransactions ? handleAddTransaction : undefined}
               onAddBank={perms.canViewFinancials ? handleAddBank : undefined}
               onRestock={handleRestock}
               onAddPowerLog={handleAddPowerLog}
               onOpenRecordModal={(type) => setRecordModalType(type)}
               onNavigateTab={handleNavigateTab}
               canViewFinancials={perms.canViewFinancials}
+              canAddTransactions={perms.canAddTransactions}
               canViewReports={perms.canViewReports}
             />
           )}

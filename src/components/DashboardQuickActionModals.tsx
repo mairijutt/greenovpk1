@@ -943,6 +943,13 @@ interface DashboardStockModalProps {
   onClose: () => void;
   onRestock?: (id: string, amount: number) => void;
   onAddTransaction?: (record: FinancialRecord) => Promise<void> | void;
+  onStockExpenseSynced?: (
+    action: 'create' | 'update' | 'delete',
+    syncedExpense?: any,
+    deletedExpenseId?: number | string | null,
+    deletedExpenseClientId?: string | null
+  ) => void;
+  onStockCreated?: (stock: StockRecord) => void;
   onStockSaved?: () => void;
   onSuccessToast?: (message: string) => void;
   canViewFinancials?: boolean;
@@ -954,6 +961,8 @@ export const DashboardStockModal: React.FC<DashboardStockModalProps> = ({
   onClose,
   onRestock,
   onAddTransaction,
+  onStockExpenseSynced,
+  onStockCreated,
   onStockSaved,
   onSuccessToast,
   canViewFinancials = true,
@@ -1099,6 +1108,7 @@ export const DashboardStockModal: React.FC<DashboardStockModalProps> = ({
       });
 
       const canonicalId = Number(res?.data?.id) || maxTracking + 1;
+      const canonicalExpenseId = Number(res?.data?.expenseId || 0) || undefined;
 
       const newRecord: StockRecord = {
         id: String(canonicalId),
@@ -1117,7 +1127,9 @@ export const DashboardStockModal: React.FC<DashboardStockModalProps> = ({
         costPerBag: costBag,
         paymentType: canViewFinancials ? payMode : 'N/A',
         challanNo: formChallan.trim(),
-        notes: formNotes || `${qty} bags of ${formStockType} received...`,
+        notes: formNotes || `${qty} ${formHead === 'FEED' ? 'bags' : 'units'} of ${formStockType} received...`,
+        expenseId: canonicalExpenseId,
+        attachment: attachmentData || null,
       };
 
       const updated = [newRecord, ...existingStocks];
@@ -1129,44 +1141,52 @@ export const DashboardStockModal: React.FC<DashboardStockModalProps> = ({
         }
       }
 
-      if (canViewFinancials && onAddTransaction) {
-        const expenseRecord: FinancialRecord = {
-          id: `exp-stk-${Date.now()}`,
-          trackingId: newRecord.trackingId,
-          type: 'Expense',
-          category:
-            formHead === 'FEED'
-              ? 'FEED'
-              : formHead === 'MEDICINE'
-              ? 'MEDICINE'
-              : formHead === 'VACCINE'
-              ? 'VACCINE'
-              : formHead,
-          head:
-            formHead === 'FEED'
-              ? 'FEED'
-              : formHead === 'MEDICINE'
-              ? 'MEDICINE'
-              : formHead === 'VACCINE'
-              ? 'VACCINE'
-              : formHead,
-          amount: amt,
-          date: formDate,
-          referenceNo: `STK-${newRecord.trackingId}`,
-          challanNo: formChallan.trim(),
-          flockId: Number(flockId),
-          flockName: formFlock,
-          description: `Stock Intake: ${qty} ${formHead === 'FEED' ? 'bags' : 'units'} of ${formStockType} (${formHead}) via ${formPaymentType}`,
-          notes: formNotes || `Stock record #${newRecord.trackingId} auto-synced to Farm Expenses ledger.`,
-          status: 'Paid',
-          attachment: attachmentData || null,
-          attachmentName: attachmentName || null,
-        };
-        await onAddTransaction(expenseRecord);
+      // Sync corresponding Farm Expense state (already persisted atomically in DB via POST /api/stocks)
+      if (canViewFinancials) {
+        if (res?.data?.syncedExpense && onStockExpenseSynced) {
+          onStockExpenseSynced('create', {
+            ...res.data.syncedExpense,
+            isStockLinked: true,
+            linkedStockId: newRecord.trackingId,
+            linkedStockHead: newRecord.head,
+            linkedStockType: newRecord.type,
+            linkedStockQuantity: newRecord.quantity,
+          });
+        } else if (onAddTransaction && !onStockExpenseSynced && !res?.data?.syncedExpense) {
+          const expenseRecord: FinancialRecord = {
+            id: `exp-stk-${Date.now()}`,
+            trackingId: newRecord.trackingId,
+            type: 'Expense',
+            category: formHead,
+            head: formHead,
+            amount: amt,
+            date: formDate,
+            referenceNo: `STK-${newRecord.trackingId}`,
+            challanNo: formChallan.trim(),
+            flockId: Number(flockId),
+            flockName: formFlock,
+            description: `Stock Intake: ${qty} ${formHead === 'FEED' ? 'bags' : 'units'} of ${formStockType} (${formHead}) via ${formPaymentType}`,
+            notes: formNotes || `Stock record #${newRecord.trackingId} auto-synced to Farm Expenses ledger.`,
+            status: 'Paid',
+            attachment: attachmentData || null,
+            attachmentName: attachmentName || null,
+            isStockLinked: true,
+            linkedStockId: newRecord.trackingId,
+            linkedStockHead: formHead,
+            linkedStockType: formStockType,
+            linkedStockQuantity: qty,
+          };
+          await onAddTransaction(expenseRecord);
+        }
       }
 
+      onStockCreated?.(newRecord);
       onStockSaved?.();
-      onSuccessToast?.(`Stock record #${newRecord.trackingId} saved successfully.`);
+      onSuccessToast?.(
+        canViewFinancials
+          ? `Stock record #${newRecord.trackingId} saved & synced to Farm Expenses.`
+          : `Stock record #${newRecord.trackingId} saved successfully.`
+      );
       onClose();
     } catch (err: any) {
       setFormError(err?.message || 'Failed to save stock record to database.');

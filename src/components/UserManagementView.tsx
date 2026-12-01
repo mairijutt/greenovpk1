@@ -471,8 +471,8 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
           unit="Supervisors"
           icon={HeartPulse}
           color="amber"
-          badge={{ text: 'Operational Add', color: 'amber' }}
-          subtext="No Financials, Salaries, Reports, Farms"
+          badge={{ text: 'Ops + Sale/Expense Add', color: 'amber' }}
+          subtext="Add Ops, Sales & Expenses (Ledgers Hidden)"
         />
       </div>
 
@@ -680,7 +680,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                     setNewUser({ ...newUser, role: e.target.value as any });
                   }}
                 >
-                  <option value="supervisor">Supervisor (Ops Add Only)</option>
+                  <option value="supervisor">Supervisor (Ops + Add Sale/Exp)</option>
                   <option value="admin">Admin (No Edit/Delete/Users)</option>
                   <option value="super_admin">Super Admin (Full Access)</option>
                 </UISelect>
@@ -704,7 +704,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                   ? 'Full access across every module including Add, Edit, Delete, and User Management.'
                   : newUser.role === 'admin' || newUser.role === 'accountant'
                   ? 'Full access to view and add records across all operational & financial tabs. Edit, Delete, and User Management are hidden.'
-                  : 'Operational data entry only (Flocks, Eggs, Consumption, Bird Health, Stocks, Power). Financials, Sales, Expenses, Salaries, Reports, Farms, and User Management are hidden.'}
+                  : 'Operational data entry (Flocks, Eggs, Consumption, Bird Health, Stocks, Power) plus Add Expense & Record Sale. Financial ledgers, Salaries, Reports, Farms, and User Management are hidden.'}
               </div>
 
               <UIInput
@@ -796,7 +796,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                   value={editRole}
                   onChange={(e) => setEditRole(e.target.value as any)}
                 >
-                  <option value="supervisor">Supervisor (Ops Add Only)</option>
+                  <option value="supervisor">Supervisor (Ops + Add Sale/Exp)</option>
                   <option value="admin">Admin (No Edit/Delete/Users)</option>
                   <option value="super_admin">Super Admin (Full Access)</option>
                   {editRole === 'veterinarian' && <option value="veterinarian">Veterinarian (Supervisor)</option>}
