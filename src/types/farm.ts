@@ -257,3 +257,90 @@ export interface PowerConsumptionRecord {
   updatedAt?: string;
 }
 
+export interface FeedDistributor {
+  id: string;
+  name: string;
+  accountCode?: string;
+  accountTitle?: string;
+  contactPerson?: string;
+  phone?: string;
+  address?: string;
+  flockId?: string;
+  flockName?: string;
+  openingBalance: number;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type FeedLedgerEntryType =
+  | 'credit_purchase'
+  | 'cash_purchase'
+  | 'payment'
+  | 'freight'
+  | 'adjustment';
+
+export type FeedPaymentBasis = 'Credit' | 'Cash' | 'Payment';
+
+export interface FeedLedgerEntry {
+  id: string;
+  trackingId?: number;
+  srNo?: number;
+  distributorId: string;
+  distributorName: string;
+  flockId: string;
+  flockName: string;
+  date: string; // YYYY-MM-DD
+  voucherNo: string;
+  vehicleNo?: string;
+  entryType: FeedLedgerEntryType;
+  paymentBasis: FeedPaymentBasis;
+  description: string;
+  subParty?: string;
+  qty: number;
+  rate: number;
+  amount: number;
+  discount: number;
+  freight: number;
+  addition: number;
+  debit: number;
+  credit: number;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PartnerProfile {
+  id: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  sharePercent?: number;
+  initialInvestment: number;
+  openingDate: string; // YYYY-MM-DD
+  status: 'Active' | 'Inactive';
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type PartnerLedgerEntryType = 'cash_in' | 'cash_out';
+
+export interface PartnerLedgerEntry {
+  id: string;
+  trackingId?: number;
+  partnerId: string;
+  partnerName: string;
+  date: string; // YYYY-MM-DD
+  entryType: PartnerLedgerEntryType; // cash_in = partner paid to business, cash_out = cash received by partner
+  amount: number;
+  paymentMode: 'Cash' | 'Bank Transfer' | 'Cheque' | 'Online' | string;
+  bankName?: string;
+  voucherNo?: string;
+  description: string;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+

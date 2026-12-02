@@ -339,10 +339,6 @@ export const ConsumptionView: React.FC<ConsumptionViewProps> = ({
     0
   );
   const totalWaterL = filtered.reduce((acc, curr) => acc + (curr.waterIntakeLiters || 0), 0);
-  const avgGrams =
-    filtered.length > 0
-      ? (filtered.reduce((acc, curr) => acc + (curr.gramsPerBird || 118), 0) / filtered.length).toFixed(1)
-      : '0.0';
 
   // Unit-wise feed overview statistics across all authentic loaded records
   const unitFeedStats = useMemo(() => {
@@ -419,6 +415,28 @@ export const ConsumptionView: React.FC<ConsumptionViewProps> = ({
     const matched = farmFlocks.find((f) => String(f.id) === selectedFlock || f.name.toLowerCase() === selectedFlock.toLowerCase());
     return matched?.currentCount || matched?.initialCount || 0;
   }, [flocks, selectedFlock, isFirstFarm, selectedFarm, farms]);
+
+  // Average Feed / Bird calculated directly from consumed feed divided by active birds
+  const feedPerBirdKg = activeBirdsCount > 0 && totalFeedKg > 0 ? totalFeedKg / activeBirdsCount : 0;
+  const feedPerBirdGrams = feedPerBirdKg * 1000;
+  const displayFeedInKg = feedPerBirdGrams >= 1000;
+  const avgFeedCardValue =
+    activeBirdsCount > 0 && totalFeedKg > 0
+      ? displayFeedInKg
+        ? feedPerBirdKg.toFixed(2)
+        : feedPerBirdGrams.toFixed(1)
+      : '0.0';
+  const avgFeedCardUnit = displayFeedInKg ? 'kg / bird' : 'g / bird';
+  const avgFeedCardBadge =
+    activeBirdsCount <= 0 || totalFeedKg <= 0
+      ? '0 g / bird'
+      : displayFeedInKg
+      ? `${Math.round(feedPerBirdGrams).toLocaleString()} g / bird`
+      : `${feedPerBirdKg.toFixed(2)} kg / bird`;
+  const avgFeedCardSubtext =
+    activeBirdsCount > 0 && totalFeedKg > 0
+      ? `${totalFeedKg.toLocaleString()} kg ÷ ${activeBirdsCount.toLocaleString()} birds`
+      : 'No feed consumption records in selected range';
 
   // Cull Count based on mortality and cull logs in selected date range and flock
   const totalCullCount = useMemo(() => {
@@ -552,20 +570,17 @@ export const ConsumptionView: React.FC<ConsumptionViewProps> = ({
         peakBags: 0,
         averageBags: 0,
         totalKg: 0,
-        meanGrams: '118.0',
+        meanGrams: '0.0',
       };
     }
     const peakBags = Math.max(...dailyChartData.map((d) => d.totalBags));
     const totalBags = dailyChartData.reduce((acc, d) => acc + d.totalBags, 0);
     const averageBags = Math.round(totalBags / dailyChartData.length);
     const totalKg = dailyChartData.reduce((acc, d) => acc + d.totalFeedKg, 0);
-
-    let allGrams: number[] = [];
-    dailyChartData.forEach((d) => {
-      allGrams = allGrams.concat(d.gramsList);
-    });
     const meanGrams =
-      allGrams.length > 0 ? (allGrams.reduce((a, b) => a + b, 0) / allGrams.length).toFixed(1) : '118.0';
+      activeBirdsCount > 0 && dailyChartData.length > 0
+        ? (((totalKg / dailyChartData.length) * 1000) / activeBirdsCount).toFixed(1)
+        : '0.0';
 
     return {
       peakBags,
@@ -573,7 +588,7 @@ export const ConsumptionView: React.FC<ConsumptionViewProps> = ({
       totalKg,
       meanGrams,
     };
-  }, [dailyChartData]);
+  }, [dailyChartData, activeBirdsCount]);
 
   const activeTooltipData =
     hoveredDayIdx !== null && dailyChartData[hoveredDayIdx]
@@ -955,13 +970,13 @@ export const ConsumptionView: React.FC<ConsumptionViewProps> = ({
 
         <StatCard
           title="Average Feed / Bird"
-          value={avgGrams}
-          unit="g / bird"
+          value={avgFeedCardValue}
+          unit={avgFeedCardUnit}
           icon={Scale}
           color="emerald"
           valueColor="text-emerald-700"
-          badge={{ text: 'Standard', color: 'emerald' }}
-          subtext="Matches Lohmann Brown layer benchmark"
+          badge={{ text: avgFeedCardBadge, color: 'emerald' }}
+          subtext={avgFeedCardSubtext}
         />
 
         <StatCard

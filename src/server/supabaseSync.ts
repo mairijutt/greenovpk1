@@ -7,6 +7,10 @@ import {
   liveAdvanceRecords,
   liveSalaryDisbursals,
 } from '../data/liveSalaries.ts';
+import {
+  liveFeedDistributors,
+  liveFeedLedgerEntries,
+} from '../data/liveFeedLedger.ts';
 
 let initPromise: Promise<void> | null = null;
 
@@ -154,6 +158,85 @@ async function runInitialization(): Promise<void> {
       "updatedAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     ALTER TABLE public."PowerConsumption" ADD COLUMN IF NOT EXISTS "gridUnitRatePkr" double precision NOT NULL DEFAULT 60;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS public."FeedDistributor" (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      "accountCode" text DEFAULT '',
+      "accountTitle" text DEFAULT '',
+      "contactPerson" text DEFAULT '',
+      phone text DEFAULT '',
+      address text DEFAULT '',
+      "flockId" integer DEFAULT 10,
+      "flockName" text DEFAULT 'Unit 3',
+      "openingBalance" double precision NOT NULL DEFAULT 0,
+      notes text DEFAULT '',
+      "createdAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS public."FeedLedger" (
+      id serial PRIMARY KEY,
+      "clientId" text UNIQUE,
+      "srNo" integer,
+      "distributorId" text NOT NULL,
+      "distributorName" text NOT NULL,
+      "flockId" integer NOT NULL DEFAULT 10,
+      "flockName" text DEFAULT 'Unit 3',
+      date text NOT NULL,
+      "voucherNo" text DEFAULT '',
+      "vehicleNo" text DEFAULT '',
+      "entryType" text NOT NULL DEFAULT 'credit_purchase',
+      "paymentBasis" text NOT NULL DEFAULT 'Credit',
+      description text NOT NULL DEFAULT '',
+      "subParty" text DEFAULT '',
+      qty double precision NOT NULL DEFAULT 0,
+      rate double precision NOT NULL DEFAULT 0,
+      amount double precision NOT NULL DEFAULT 0,
+      discount double precision NOT NULL DEFAULT 0,
+      freight double precision NOT NULL DEFAULT 0,
+      addition double precision NOT NULL DEFAULT 0,
+      debit double precision NOT NULL DEFAULT 0,
+      credit double precision NOT NULL DEFAULT 0,
+      notes text DEFAULT '',
+      "createdAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS "idx_feed_ledger_dist_date" ON public."FeedLedger" ("distributorId", date, id);
+
+    CREATE TABLE IF NOT EXISTS public."Partner" (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      phone text DEFAULT '',
+      email text DEFAULT '',
+      "sharePercent" double precision NOT NULL DEFAULT 0,
+      "initialInvestment" double precision NOT NULL DEFAULT 0,
+      "openingDate" text NOT NULL,
+      status text NOT NULL DEFAULT 'Active',
+      notes text DEFAULT '',
+      "createdAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS public."PartnerLedger" (
+      id serial PRIMARY KEY,
+      "clientId" text UNIQUE,
+      "partnerId" text NOT NULL,
+      "partnerName" text NOT NULL,
+      date text NOT NULL,
+      "entryType" text NOT NULL DEFAULT 'cash_in',
+      amount double precision NOT NULL DEFAULT 0,
+      "paymentMode" text NOT NULL DEFAULT 'Cash',
+      "bankName" text DEFAULT '',
+      "voucherNo" text DEFAULT '',
+      description text NOT NULL DEFAULT '',
+      notes text DEFAULT '',
+      "createdAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS "idx_partner_ledger_pid_date" ON public."PartnerLedger" ("partnerId", date, id);
   `);
 
   // 2. Non-destructive schema extensions & sequence alignment (guarded once per schema version)
@@ -454,6 +537,209 @@ async function runInitialization(): Promise<void> {
       await alignSequence('Salary');
     }
     await setMeta('salaries_seeded_v1');
+  }
+
+  // 4g. Feed Distributors & Unit 3 Mukhtar Feeds Ledger (all 64 entries)
+  if (!(await hasMeta('feed_ledger_seeded_v1'))) {
+    const distCnt = await pool.query('SELECT COUNT(*)::int AS cnt FROM public."FeedDistributor"');
+    if (distCnt.rows[0].cnt === 0) {
+      for (const d of liveFeedDistributors) {
+        const fid = flockIdFromInput(d.flockId, d.flockName);
+        await pool.query(
+          `INSERT INTO public."FeedDistributor" (id, name, "accountCode", "accountTitle", "contactPerson", phone, address, "flockId", "flockName", "openingBalance", notes, "createdAt", "updatedAt")
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW(),NOW())
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            d.id,
+            d.name,
+            d.accountCode || '',
+            d.accountTitle || '',
+            d.contactPerson || '',
+            d.phone || '',
+            d.address || '',
+            fid,
+            d.flockName || flockNameForId(fid),
+            Number(d.openingBalance || 0),
+            d.notes || '',
+          ]
+        );
+      }
+    }
+
+    const ledgerCnt = await pool.query('SELECT COUNT(*)::int AS cnt FROM public."FeedLedger"');
+    if (ledgerCnt.rows[0].cnt === 0) {
+      for (const row of liveFeedLedgerEntries) {
+        const fid = flockIdFromInput(row.flockId, row.flockName);
+        await pool.query(
+          `INSERT INTO public."FeedLedger" (
+             "clientId", "srNo", "distributorId", "distributorName", "flockId", "flockName",
+             date, "voucherNo", "vehicleNo", "entryType", "paymentBasis", description, "subParty",
+             qty, rate, amount, discount, freight, addition, debit, credit, notes, "createdAt", "updatedAt"
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,NOW(),NOW())
+           ON CONFLICT ("clientId") DO NOTHING`,
+          [
+            row.id,
+            row.srNo ?? null,
+            row.distributorId,
+            row.distributorName,
+            fid,
+            row.flockName || flockNameForId(fid),
+            row.date,
+            row.voucherNo || '',
+            row.vehicleNo || '',
+            row.entryType,
+            row.paymentBasis,
+            row.description,
+            row.subParty || '',
+            Number(row.qty || 0),
+            Number(row.rate || 0),
+            Number(row.amount || 0),
+            Number(row.discount || 0),
+            Number(row.freight || 0),
+            Number(row.addition || 0),
+            Number(row.debit || 0),
+            Number(row.credit || 0),
+            row.notes || '',
+          ]
+        );
+      }
+      await alignSequence('FeedLedger');
+    }
+    await setMeta('feed_ledger_seeded_v1');
+  }
+
+  // 4g-2. Unit 2 Crystal Feed (MPS) Distributor & 209 Ledger Entries
+  if (!(await hasMeta('feed_ledger_unit2_seeded_v1'))) {
+    const u2Dists = liveFeedDistributors.filter((d) => d.id === 'dist-crystal-feed-unit2');
+    for (const d of u2Dists) {
+      const fid = flockIdFromInput(d.flockId, d.flockName);
+      await pool.query(
+        `INSERT INTO public."FeedDistributor" (id, name, "accountCode", "accountTitle", "contactPerson", phone, address, "flockId", "flockName", "openingBalance", notes, "createdAt", "updatedAt")
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW(),NOW())
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          d.id,
+          d.name,
+          d.accountCode || '',
+          d.accountTitle || '',
+          d.contactPerson || '',
+          d.phone || '',
+          d.address || '',
+          fid,
+          d.flockName || flockNameForId(fid),
+          Number(d.openingBalance || 0),
+          d.notes || '',
+        ]
+      );
+    }
+
+    const u2Rows = liveFeedLedgerEntries.filter(
+      (row) => row.distributorId === 'dist-crystal-feed-unit2'
+    );
+    for (const row of u2Rows) {
+      const fid = flockIdFromInput(row.flockId, row.flockName);
+      await pool.query(
+        `INSERT INTO public."FeedLedger" (
+           "clientId", "srNo", "distributorId", "distributorName", "flockId", "flockName",
+           date, "voucherNo", "vehicleNo", "entryType", "paymentBasis", description, "subParty",
+           qty, rate, amount, discount, freight, addition, debit, credit, notes, "createdAt", "updatedAt"
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,NOW(),NOW())
+         ON CONFLICT ("clientId") DO NOTHING`,
+        [
+          row.id,
+          row.srNo ?? null,
+          row.distributorId,
+          row.distributorName,
+          fid,
+          row.flockName || flockNameForId(fid),
+          row.date,
+          row.voucherNo || '',
+          row.vehicleNo || '',
+          row.entryType,
+          row.paymentBasis,
+          row.description,
+          row.subParty || '',
+          Number(row.qty || 0),
+          Number(row.rate || 0),
+          Number(row.amount || 0),
+          Number(row.discount || 0),
+          Number(row.freight || 0),
+          Number(row.addition || 0),
+          Number(row.debit || 0),
+          Number(row.credit || 0),
+          row.notes || '',
+        ]
+      );
+    }
+    await alignSequence('FeedLedger');
+    await setMeta('feed_ledger_unit2_seeded_v1');
+  }
+
+  // 4g-3. Unit 1 Crystal Feed (MPS - New Birds) Distributor & 121 Ledger Entries
+  if (!(await hasMeta('feed_ledger_unit1_seeded_v1'))) {
+    const u1Dists = liveFeedDistributors.filter((d) => d.id === 'dist-crystal-feed-unit1');
+    for (const d of u1Dists) {
+      const fid = flockIdFromInput(d.flockId, d.flockName);
+      await pool.query(
+        `INSERT INTO public."FeedDistributor" (id, name, "accountCode", "accountTitle", "contactPerson", phone, address, "flockId", "flockName", "openingBalance", notes, "createdAt", "updatedAt")
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW(),NOW())
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          d.id,
+          d.name,
+          d.accountCode || '',
+          d.accountTitle || '',
+          d.contactPerson || '',
+          d.phone || '',
+          d.address || '',
+          fid,
+          d.flockName || flockNameForId(fid),
+          Number(d.openingBalance || 0),
+          d.notes || '',
+        ]
+      );
+    }
+
+    const u1Rows = liveFeedLedgerEntries.filter(
+      (row) => row.distributorId === 'dist-crystal-feed-unit1'
+    );
+    for (const row of u1Rows) {
+      const fid = flockIdFromInput(row.flockId, row.flockName);
+      await pool.query(
+        `INSERT INTO public."FeedLedger" (
+           "clientId", "srNo", "distributorId", "distributorName", "flockId", "flockName",
+           date, "voucherNo", "vehicleNo", "entryType", "paymentBasis", description, "subParty",
+           qty, rate, amount, discount, freight, addition, debit, credit, notes, "createdAt", "updatedAt"
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,NOW(),NOW())
+         ON CONFLICT ("clientId") DO NOTHING`,
+        [
+          row.id,
+          row.srNo ?? null,
+          row.distributorId,
+          row.distributorName,
+          fid,
+          row.flockName || flockNameForId(fid),
+          row.date,
+          row.voucherNo || '',
+          row.vehicleNo || '',
+          row.entryType,
+          row.paymentBasis,
+          row.description,
+          row.subParty || '',
+          Number(row.qty || 0),
+          Number(row.rate || 0),
+          Number(row.amount || 0),
+          Number(row.discount || 0),
+          Number(row.freight || 0),
+          Number(row.addition || 0),
+          Number(row.debit || 0),
+          Number(row.credit || 0),
+          row.notes || '',
+        ]
+      );
+    }
+    await alignSequence('FeedLedger');
+    await setMeta('feed_ledger_unit1_seeded_v1');
   }
 }
 
@@ -2496,4 +2782,534 @@ export async function deletePowerConsumption(idOrClient: number | string) {
     );
   }
 }
+
+// ==========================================
+// FEED DISTRIBUTORS & FEED LEDGER
+// ==========================================
+function normalizeFeedDistributorRow(r: any) {
+  const fid = Number(r.flockId ?? 10);
+  return {
+    id: r.id,
+    name: r.name,
+    accountCode: r.accountCode || '',
+    accountTitle: r.accountTitle || '',
+    contactPerson: r.contactPerson || '',
+    phone: r.phone || '',
+    address: r.address || '',
+    flockId: String(fid),
+    flockName: r.flockName || flockNameForId(fid),
+    openingBalance: Number(r.openingBalance || 0),
+    notes: r.notes || '',
+    createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : undefined,
+    updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : undefined,
+  };
+}
+
+export async function fetchAllFeedDistributors() {
+  const res = await pool.query('SELECT * FROM public."FeedDistributor" ORDER BY "createdAt" ASC, name ASC');
+  return res.rows.map(normalizeFeedDistributorRow);
+}
+
+export async function upsertFeedDistributor(
+  d: any,
+  explicitId?: string,
+  options?: { createOnly?: boolean }
+) {
+  const id = String(explicitId || d.id || `dist-${Date.now()}`);
+  const prevRes = await pool.query('SELECT * FROM public."FeedDistributor" WHERE id = $1 LIMIT 1', [id]);
+  const prev = prevRes.rows[0] || null;
+  if (prev && options?.createOnly) {
+    throw new CreateOnlyConflictError(
+      'Forbidden: Only Super Administrators can modify existing feed distributor accounts.'
+    );
+  }
+  const prevData = prev || {};
+  const fid = flockIdFromInput(d.flockId ?? prevData.flockId ?? 10, d.flockName ?? prevData.flockName);
+  const res = await pool.query(
+    `INSERT INTO public."FeedDistributor" (
+       id, name, "accountCode", "accountTitle", "contactPerson", phone, address, "flockId", "flockName", "openingBalance", notes, "createdAt", "updatedAt"
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW(),NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       name = EXCLUDED.name,
+       "accountCode" = EXCLUDED."accountCode",
+       "accountTitle" = EXCLUDED."accountTitle",
+       "contactPerson" = EXCLUDED."contactPerson",
+       phone = EXCLUDED.phone,
+       address = EXCLUDED.address,
+       "flockId" = EXCLUDED."flockId",
+       "flockName" = EXCLUDED."flockName",
+       "openingBalance" = EXCLUDED."openingBalance",
+       notes = EXCLUDED.notes,
+       "updatedAt" = NOW()
+     RETURNING *`,
+    [
+      id,
+      String(d.name ?? prevData.name ?? 'Feed Distributor').trim(),
+      String(d.accountCode ?? prevData.accountCode ?? '').trim(),
+      String(d.accountTitle ?? prevData.accountTitle ?? '').trim(),
+      String(d.contactPerson ?? prevData.contactPerson ?? '').trim(),
+      String(d.phone ?? prevData.phone ?? '').trim(),
+      String(d.address ?? prevData.address ?? '').trim(),
+      fid,
+      String(d.flockName ?? prevData.flockName ?? flockNameForId(fid)),
+      Number(d.openingBalance ?? prevData.openingBalance ?? 0) || 0,
+      String(d.notes ?? prevData.notes ?? '').trim(),
+    ]
+  );
+  return normalizeFeedDistributorRow(res.rows[0]);
+}
+
+export async function deleteFeedDistributor(id: string) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM public."FeedLedger" WHERE "distributorId" = $1', [id]);
+    await client.query('DELETE FROM public."FeedDistributor" WHERE id = $1', [id]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+function normalizeFeedLedgerRow(r: any) {
+  const fid = Number(r.flockId ?? 10);
+  return {
+    id: r.clientId || String(r.id),
+    trackingId: Number(r.id) || undefined,
+    srNo: r.srNo !== null && r.srNo !== undefined ? Number(r.srNo) : undefined,
+    distributorId: r.distributorId,
+    distributorName: r.distributorName,
+    flockId: String(fid),
+    flockName: r.flockName || flockNameForId(fid),
+    date: String(r.date || new Date().toISOString()).split('T')[0],
+    voucherNo: r.voucherNo || '',
+    vehicleNo: r.vehicleNo || '',
+    entryType: r.entryType || 'credit_purchase',
+    paymentBasis: r.paymentBasis || 'Credit',
+    description: r.description || '',
+    subParty: r.subParty || '',
+    qty: Number(r.qty || 0),
+    rate: Number(r.rate || 0),
+    amount: Number(r.amount || 0),
+    discount: Number(r.discount || 0),
+    freight: Number(r.freight || 0),
+    addition: Number(r.addition || 0),
+    debit: Number(r.debit || 0),
+    credit: Number(r.credit || 0),
+    notes: r.notes || '',
+    createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : undefined,
+    updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : undefined,
+  };
+}
+
+export async function fetchAllFeedLedger() {
+  const res = await pool.query(
+    'SELECT * FROM public."FeedLedger" ORDER BY date ASC, COALESCE("srNo", id) ASC, id ASC'
+  );
+  return res.rows.map(normalizeFeedLedgerRow);
+}
+
+export async function upsertFeedLedgerEntry(
+  entry: any,
+  explicitId?: number | string,
+  options?: { createOnly?: boolean }
+) {
+  const rawLookup = explicitId ?? entry.trackingId ?? entry.id;
+  const numericId = safePgInt(rawLookup);
+  const clientId = entry.clientId
+    ? String(entry.clientId)
+    : numericId === 0 && rawLookup
+    ? String(rawLookup)
+    : `fl-${Date.now()}`;
+
+  let prev: any = null;
+  if (numericId > 0) {
+    const r = await pool.query('SELECT * FROM public."FeedLedger" WHERE id = $1 LIMIT 1', [numericId]);
+    prev = r.rows[0] || null;
+  }
+  if (!prev && clientId) {
+    const r = await pool.query('SELECT * FROM public."FeedLedger" WHERE "clientId" = $1 LIMIT 1', [clientId]);
+    prev = r.rows[0] || null;
+  }
+
+  if (prev && options?.createOnly) {
+    throw new CreateOnlyConflictError(
+      'Forbidden: Only Super Administrators can modify existing feed ledger entries.'
+    );
+  }
+
+  const fid = flockIdFromInput(entry.flockId ?? prev?.flockId ?? 10, entry.flockName ?? prev?.flockName);
+  const fName = String(entry.flockName ?? prev?.flockName ?? flockNameForId(fid));
+  const dateStr = String(entry.date ?? prev?.date ?? new Date().toISOString().slice(0, 10)).split('T')[0];
+
+  const distributorId = String(entry.distributorId ?? prev?.distributorId ?? 'dist-mukhtar-feeds');
+  const distributorName = String(entry.distributorName ?? prev?.distributorName ?? 'Mukhtar Feeds').trim();
+  const entryType = String(entry.entryType ?? prev?.entryType ?? 'credit_purchase');
+  const paymentBasis = String(
+    entry.paymentBasis ??
+      prev?.paymentBasis ??
+      (entryType === 'payment' ? 'Payment' : entryType === 'cash_purchase' || entryType === 'freight' ? 'Cash' : 'Credit')
+  );
+
+  const qty = Math.max(0, Number(entry.qty ?? prev?.qty ?? 0) || 0);
+  const rate = Math.max(0, Number(entry.rate ?? prev?.rate ?? 0) || 0);
+  const amount = Math.max(0, Number(entry.amount ?? prev?.amount ?? qty * rate) || 0);
+  const discount = Math.max(0, Number(entry.discount ?? prev?.discount ?? 0) || 0);
+  const freight = Math.max(0, Number(entry.freight ?? prev?.freight ?? 0) || 0);
+  const addition = Math.max(0, Number(entry.addition ?? prev?.addition ?? 0) || 0);
+  const debit = Math.max(0, Number(entry.debit ?? prev?.debit ?? 0) || 0);
+  const credit = Math.max(0, Number(entry.credit ?? prev?.credit ?? 0) || 0);
+
+  const voucherNo = String(entry.voucherNo ?? prev?.voucherNo ?? '').trim();
+  const vehicleNo = String(entry.vehicleNo ?? prev?.vehicleNo ?? '').trim();
+  const description = String(entry.description ?? prev?.description ?? '').trim();
+  const subParty = String(entry.subParty ?? prev?.subParty ?? '').trim();
+  const notes = String(entry.notes ?? prev?.notes ?? '').trim();
+
+  if (prev?.id || numericId > 0) {
+    const targetId = prev?.id || numericId;
+    const res = await pool.query(
+      `INSERT INTO public."FeedLedger" (
+         id, "clientId", "srNo", "distributorId", "distributorName", "flockId", "flockName",
+         date, "voucherNo", "vehicleNo", "entryType", "paymentBasis", description, "subParty",
+         qty, rate, amount, discount, freight, addition, debit, credit, notes, "createdAt", "updatedAt"
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,NOW(),NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         "distributorId" = EXCLUDED."distributorId",
+         "distributorName" = EXCLUDED."distributorName",
+         "flockId" = EXCLUDED."flockId",
+         "flockName" = EXCLUDED."flockName",
+         date = EXCLUDED.date,
+         "voucherNo" = EXCLUDED."voucherNo",
+         "vehicleNo" = EXCLUDED."vehicleNo",
+         "entryType" = EXCLUDED."entryType",
+         "paymentBasis" = EXCLUDED."paymentBasis",
+         description = EXCLUDED.description,
+         "subParty" = EXCLUDED."subParty",
+         qty = EXCLUDED.qty,
+         rate = EXCLUDED.rate,
+         amount = EXCLUDED.amount,
+         discount = EXCLUDED.discount,
+         freight = EXCLUDED.freight,
+         addition = EXCLUDED.addition,
+         debit = EXCLUDED.debit,
+         credit = EXCLUDED.credit,
+         notes = EXCLUDED.notes,
+         "updatedAt" = NOW()
+       RETURNING *`,
+      [
+        targetId,
+        prev?.clientId || clientId,
+        entry.srNo ?? prev?.srNo ?? null,
+        distributorId,
+        distributorName,
+        fid,
+        fName,
+        dateStr,
+        voucherNo,
+        vehicleNo,
+        entryType,
+        paymentBasis,
+        description,
+        subParty,
+        qty,
+        rate,
+        amount,
+        discount,
+        freight,
+        addition,
+        debit,
+        credit,
+        notes,
+      ]
+    );
+    await alignSequence('FeedLedger');
+    return normalizeFeedLedgerRow(res.rows[0]);
+  }
+
+  const maxSrRes = await pool.query(
+    'SELECT COALESCE(MAX("srNo"), COUNT(*))::int AS next_sr FROM public."FeedLedger" WHERE "distributorId" = $1',
+    [distributorId]
+  );
+  const nextSr = (Number(maxSrRes.rows[0]?.next_sr) || 0) + 1;
+
+  const res = await pool.query(
+    `INSERT INTO public."FeedLedger" (
+       "clientId", "srNo", "distributorId", "distributorName", "flockId", "flockName",
+       date, "voucherNo", "vehicleNo", "entryType", "paymentBasis", description, "subParty",
+       qty, rate, amount, discount, freight, addition, debit, credit, notes, "createdAt", "updatedAt"
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,NOW(),NOW())
+     RETURNING *`,
+    [
+      clientId,
+      entry.srNo ?? nextSr,
+      distributorId,
+      distributorName,
+      fid,
+      fName,
+      dateStr,
+      voucherNo,
+      vehicleNo,
+      entryType,
+      paymentBasis,
+      description,
+      subParty,
+      qty,
+      rate,
+      amount,
+      discount,
+      freight,
+      addition,
+      debit,
+      credit,
+      notes,
+    ]
+  );
+  return normalizeFeedLedgerRow(res.rows[0]);
+}
+
+export async function deleteFeedLedgerEntry(idOrClient: number | string) {
+  const num = safePgInt(idOrClient);
+  if (num > 0) {
+    await pool.query(
+      'DELETE FROM public."FeedLedger" WHERE id = $1 OR "clientId" = $2',
+      [num, String(idOrClient)]
+    );
+  } else {
+    await pool.query(
+      'DELETE FROM public."FeedLedger" WHERE "clientId" = $1',
+      [String(idOrClient)]
+    );
+  }
+}
+
+// ==========================================
+// PARTNERS & PARTNER LEDGER
+// ==========================================
+function normalizePartnerRow(r: any) {
+  return {
+    id: r.id,
+    name: r.name,
+    phone: r.phone || '',
+    email: r.email || '',
+    sharePercent: Number(r.sharePercent || 0),
+    initialInvestment: Number(r.initialInvestment || 0),
+    openingDate: String(r.openingDate || new Date().toISOString().slice(0, 10)).split('T')[0],
+    status: (r.status === 'Inactive' ? 'Inactive' : 'Active') as 'Active' | 'Inactive',
+    notes: r.notes || '',
+    createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : undefined,
+    updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : undefined,
+  };
+}
+
+export async function fetchAllPartners() {
+  const res = await pool.query('SELECT * FROM public."Partner" ORDER BY "createdAt" ASC, name ASC');
+  return res.rows.map(normalizePartnerRow);
+}
+
+export async function upsertPartner(
+  p: any,
+  explicitId?: string,
+  options?: { createOnly?: boolean }
+) {
+  const id = String(explicitId || p.id || `partner-${Date.now()}`);
+  const prevRes = await pool.query('SELECT * FROM public."Partner" WHERE id = $1 LIMIT 1', [id]);
+  const prev = prevRes.rows[0] || null;
+  if (prev && options?.createOnly) {
+    throw new CreateOnlyConflictError(
+      'Forbidden: Only Super Administrators can modify existing partner profiles.'
+    );
+  }
+  const prevData = prev || {};
+  const openingDate = String(p.openingDate ?? prevData.openingDate ?? new Date().toISOString().slice(0, 10)).split('T')[0];
+
+  const res = await pool.query(
+    `INSERT INTO public."Partner" (
+       id, name, phone, email, "sharePercent", "initialInvestment", "openingDate", status, notes, "createdAt", "updatedAt"
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW(),NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       name = EXCLUDED.name,
+       phone = EXCLUDED.phone,
+       email = EXCLUDED.email,
+       "sharePercent" = EXCLUDED."sharePercent",
+       "initialInvestment" = EXCLUDED."initialInvestment",
+       "openingDate" = EXCLUDED."openingDate",
+       status = EXCLUDED.status,
+       notes = EXCLUDED.notes,
+       "updatedAt" = NOW()
+     RETURNING *`,
+    [
+      id,
+      String(p.name ?? prevData.name ?? 'Partner').trim(),
+      String(p.phone ?? prevData.phone ?? '').trim(),
+      String(p.email ?? prevData.email ?? '').trim(),
+      Math.max(0, Number(p.sharePercent ?? prevData.sharePercent ?? 0) || 0),
+      Math.max(0, Number(p.initialInvestment ?? prevData.initialInvestment ?? 0) || 0),
+      openingDate,
+      p.status === 'Inactive' ? 'Inactive' : 'Active',
+      String(p.notes ?? prevData.notes ?? '').trim(),
+    ]
+  );
+  return normalizePartnerRow(res.rows[0]);
+}
+
+export async function deletePartner(id: string) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM public."PartnerLedger" WHERE "partnerId" = $1', [id]);
+    await client.query('DELETE FROM public."Partner" WHERE id = $1', [id]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+function normalizePartnerLedgerRow(r: any) {
+  return {
+    id: r.clientId || String(r.id),
+    trackingId: Number(r.id) || undefined,
+    partnerId: r.partnerId,
+    partnerName: r.partnerName,
+    date: String(r.date || new Date().toISOString().slice(0, 10)).split('T')[0],
+    entryType: r.entryType === 'cash_out' ? 'cash_out' : 'cash_in',
+    amount: Number(r.amount || 0),
+    paymentMode: r.paymentMode || 'Cash',
+    bankName: r.bankName || '',
+    voucherNo: r.voucherNo || '',
+    description: r.description || '',
+    notes: r.notes || '',
+    createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : undefined,
+    updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : undefined,
+  };
+}
+
+export async function fetchAllPartnerLedger() {
+  const res = await pool.query(
+    'SELECT * FROM public."PartnerLedger" ORDER BY date ASC, id ASC'
+  );
+  return res.rows.map(normalizePartnerLedgerRow);
+}
+
+export async function upsertPartnerLedgerEntry(
+  entry: any,
+  explicitId?: number | string,
+  options?: { createOnly?: boolean }
+) {
+  const rawLookup = explicitId ?? entry.trackingId ?? entry.id;
+  const numericId = safePgInt(rawLookup);
+  const clientId = entry.clientId
+    ? String(entry.clientId)
+    : numericId === 0 && rawLookup
+    ? String(rawLookup)
+    : `pl-${Date.now()}`;
+
+  let prev: any = null;
+  if (numericId > 0) {
+    const r = await pool.query('SELECT * FROM public."PartnerLedger" WHERE id = $1 LIMIT 1', [numericId]);
+    prev = r.rows[0] || null;
+  }
+  if (!prev && clientId) {
+    const r = await pool.query('SELECT * FROM public."PartnerLedger" WHERE "clientId" = $1 LIMIT 1', [clientId]);
+    prev = r.rows[0] || null;
+  }
+
+  if (prev && options?.createOnly) {
+    throw new CreateOnlyConflictError(
+      'Forbidden: Only Super Administrators can modify existing partner ledger entries.'
+    );
+  }
+
+  const partnerId = String(entry.partnerId ?? prev?.partnerId ?? '').trim();
+  const partnerName = String(entry.partnerName ?? prev?.partnerName ?? '').trim();
+  const dateStr = String(entry.date ?? prev?.date ?? new Date().toISOString().slice(0, 10)).split('T')[0];
+  const entryType = (entry.entryType ?? prev?.entryType) === 'cash_out' ? 'cash_out' : 'cash_in';
+  const amount = Math.max(0, Number(entry.amount ?? prev?.amount ?? 0) || 0);
+  const paymentMode = String(entry.paymentMode ?? prev?.paymentMode ?? 'Cash').trim();
+  const bankName = String(entry.bankName ?? prev?.bankName ?? '').trim();
+  const voucherNo = String(entry.voucherNo ?? prev?.voucherNo ?? '').trim();
+  const description = String(entry.description ?? prev?.description ?? '').trim();
+  const notes = String(entry.notes ?? prev?.notes ?? '').trim();
+
+  if (prev?.id || numericId > 0) {
+    const targetId = prev?.id || numericId;
+    const res = await pool.query(
+      `INSERT INTO public."PartnerLedger" (
+         id, "clientId", "partnerId", "partnerName", date, "entryType", amount, "paymentMode", "bankName", "voucherNo", description, notes, "createdAt", "updatedAt"
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         "partnerId" = EXCLUDED."partnerId",
+         "partnerName" = EXCLUDED."partnerName",
+         date = EXCLUDED.date,
+         "entryType" = EXCLUDED."entryType",
+         amount = EXCLUDED.amount,
+         "paymentMode" = EXCLUDED."paymentMode",
+         "bankName" = EXCLUDED."bankName",
+         "voucherNo" = EXCLUDED."voucherNo",
+         description = EXCLUDED.description,
+         notes = EXCLUDED.notes,
+         "updatedAt" = NOW()
+       RETURNING *`,
+      [
+        targetId,
+        prev?.clientId || clientId,
+        partnerId,
+        partnerName,
+        dateStr,
+        entryType,
+        amount,
+        paymentMode,
+        bankName,
+        voucherNo,
+        description,
+        notes,
+      ]
+    );
+    await alignSequence('PartnerLedger');
+    return normalizePartnerLedgerRow(res.rows[0]);
+  }
+
+  const res = await pool.query(
+    `INSERT INTO public."PartnerLedger" (
+       "clientId", "partnerId", "partnerName", date, "entryType", amount, "paymentMode", "bankName", "voucherNo", description, notes, "createdAt", "updatedAt"
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW(),NOW())
+     RETURNING *`,
+    [
+      clientId,
+      partnerId,
+      partnerName,
+      dateStr,
+      entryType,
+      amount,
+      paymentMode,
+      bankName,
+      voucherNo,
+      description,
+      notes,
+    ]
+  );
+  return normalizePartnerLedgerRow(res.rows[0]);
+}
+
+export async function deletePartnerLedgerEntry(idOrClient: number | string) {
+  const num = safePgInt(idOrClient);
+  if (num > 0) {
+    await pool.query(
+      'DELETE FROM public."PartnerLedger" WHERE id = $1 OR "clientId" = $2',
+      [num, String(idOrClient)]
+    );
+  } else {
+    await pool.query(
+      'DELETE FROM public."PartnerLedger" WHERE "clientId" = $1',
+      [String(idOrClient)]
+    );
+  }
+}
+
 

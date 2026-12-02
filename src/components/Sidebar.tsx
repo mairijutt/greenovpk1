@@ -29,6 +29,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Zap,
+  BookOpenCheck,
 } from 'lucide-react';
 import { getRolePermissions, getRoleDisplayLabel } from '../utils/permissions';
 
@@ -42,6 +43,7 @@ export type NavTab =
   | 'expenses'
   | 'stocks'
   | 'salaries'
+  | 'ledger'
   | 'reports'
   | 'power-consumption'
   | 'farms'
@@ -160,6 +162,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'expenses', label: 'Expenses', icon: ArrowDownRight },
         { id: 'stocks', label: 'Stocks', icon: Boxes },
         { id: 'salaries', label: 'Salaries', icon: Users },
+        { id: 'ledger', label: 'Ledger', icon: BookOpenCheck },
         { id: 'reports', label: 'Reports', icon: FileBarChart2 },
         { id: 'power-consumption', label: 'Power Consumption', icon: Zap },
       ],

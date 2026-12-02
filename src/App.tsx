@@ -14,6 +14,7 @@ import { SalariesView } from './components/SalariesView';
 import { ReportsView } from './components/ReportsView';
 import { PowerConsumptionView } from './components/PowerConsumptionView';
 import { FarmsView } from './components/FarmsView';
+import { LedgerView } from './components/LedgerView';
 import { UserManagementView } from './components/UserManagementView';
 import { LoginView } from './components/LoginView';
 import { RecordModal } from './components/RecordModal';
@@ -62,6 +63,10 @@ import {
   AdvanceSalaryRecord,
   BankAccount,
   PowerConsumptionRecord,
+  FeedDistributor,
+  FeedLedgerEntry,
+  PartnerProfile,
+  PartnerLedgerEntry,
 } from './types/farm';
 
 const VALID_TABS: NavTab[] = [
@@ -74,6 +79,7 @@ const VALID_TABS: NavTab[] = [
   'expenses',
   'stocks',
   'salaries',
+  'ledger',
   'reports',
   'power-consumption',
   'farms',
@@ -439,6 +445,11 @@ export default function App() {
     return [];
   });
 
+  const [feedDistributors, setFeedDistributors] = useState<FeedDistributor[]>([]);
+  const [feedLedger, setFeedLedger] = useState<FeedLedgerEntry[]>([]);
+  const [partners, setPartners] = useState<PartnerProfile[]>([]);
+  const [partnerLedger, setPartnerLedger] = useState<PartnerLedgerEntry[]>([]);
+
   // Local storage synchronization
   useEffect(() => {
     try {
@@ -567,6 +578,10 @@ export default function App() {
         setWorkers([]);
         setBankAccounts([]);
         setFarms([]);
+        setFeedDistributors([]);
+        setFeedLedger([]);
+        setPartners([]);
+        setPartnerLedger([]);
         try {
           [
             'greenova_financials_v3',
@@ -596,6 +611,10 @@ export default function App() {
         salariesRes,
         workersRes,
         powerRes,
+        feedDistRes,
+        feedLedgerRes,
+        partnersRes,
+        partnerLedgerRes,
       ] = await Promise.allSettled([
         apiFetch('/api/flocks'),
         activePerms.canViewFarms ? apiFetch('/api/farms') : rejected,
@@ -613,6 +632,10 @@ export default function App() {
         activePerms.canViewSalaries ? apiFetch('/api/salaries?limit=5000') : rejected,
         activePerms.canViewSalaries ? apiFetch('/api/workers') : rejected,
         apiFetch('/api/power-consumptions?limit=5000'),
+        activePerms.canViewLedger ? apiFetch('/api/feed-distributors') : rejected,
+        activePerms.canViewLedger ? apiFetch('/api/feed-ledger') : rejected,
+        activePerms.canViewLedger ? apiFetch('/api/partners') : rejected,
+        activePerms.canViewLedger ? apiFetch('/api/partner-ledger') : rejected,
       ]);
 
       if (!active) return;
@@ -957,6 +980,20 @@ export default function App() {
         try {
           localStorage.setItem('greenova_power_v1', JSON.stringify(mappedPower));
         } catch {}
+      }
+
+      // 12. Feed Distributors, Feed Ledger, Partners & Partner Ledger (Admin & Super Admin only)
+      if (feedDistRes.status === 'fulfilled' && Array.isArray(feedDistRes.value?.data?.items)) {
+        setFeedDistributors(feedDistRes.value.data.items);
+      }
+      if (feedLedgerRes.status === 'fulfilled' && Array.isArray(feedLedgerRes.value?.data?.items)) {
+        setFeedLedger(feedLedgerRes.value.data.items);
+      }
+      if (partnersRes.status === 'fulfilled' && Array.isArray(partnersRes.value?.data?.items)) {
+        setPartners(partnersRes.value.data.items);
+      }
+      if (partnerLedgerRes.status === 'fulfilled' && Array.isArray(partnerLedgerRes.value?.data?.items)) {
+        setPartnerLedger(partnerLedgerRes.value.data.items);
       }
     };
 
@@ -2265,6 +2302,177 @@ export default function App() {
     }
   };
 
+  // Feed Distributors & Feed Ledger CRUD handlers (Admin & Super Admin only)
+  const handleAddFeedDistributor = async (d: Omit<FeedDistributor, 'id'> & { id?: string }) => {
+    try {
+      const res = await apiFetch('/api/feed-distributors', {
+        method: 'POST',
+        body: JSON.stringify(d),
+      });
+      const saved: FeedDistributor = res?.data || { ...d, id: d.id || `dist-${Date.now()}` };
+      setFeedDistributors((prev) => [...prev, saved]);
+      triggerSavedRefresh(`Feed distributor "${saved.name}" added.`);
+    } catch (err) {
+      reportError(err, 'Failed to add feed distributor.');
+      throw err;
+    }
+  };
+
+  const handleEditFeedDistributor = async (d: FeedDistributor) => {
+    try {
+      const res = await apiFetch(`/api/feed-distributors/${d.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(d),
+      });
+      const saved: FeedDistributor = res?.data || d;
+      setFeedDistributors((prev) => prev.map((x) => (x.id === d.id ? saved : x)));
+      triggerSavedRefresh(`Distributor "${saved.name}" updated.`);
+    } catch (err) {
+      reportError(err, 'Failed to update feed distributor.');
+      throw err;
+    }
+  };
+
+  const handleDeleteFeedDistributor = async (id: string) => {
+    try {
+      await apiFetch(`/api/feed-distributors/${id}`, { method: 'DELETE' });
+      setFeedDistributors((prev) => prev.filter((x) => x.id !== id));
+    } catch (err) {
+      reportError(err, 'Failed to delete feed distributor.');
+      throw err;
+    }
+  };
+
+  const handleAddFeedLedgerEntry = async (e: Omit<FeedLedgerEntry, 'id'> & { id?: string }) => {
+    try {
+      const res = await apiFetch('/api/feed-ledger', {
+        method: 'POST',
+        body: JSON.stringify(e),
+      });
+      const saved: FeedLedgerEntry = res?.data || { ...e, id: e.id || `fl-${Date.now()}` };
+      setFeedLedger((prev) => [...prev, saved]);
+      triggerSavedRefresh(`Feed ledger entry saved (${saved.paymentBasis}).`);
+    } catch (err) {
+      reportError(err, 'Failed to save feed ledger entry.');
+      throw err;
+    }
+  };
+
+  const handleEditFeedLedgerEntry = async (e: FeedLedgerEntry) => {
+    try {
+      const resolvedId = e.trackingId || e.id;
+      const res = await apiFetch(`/api/feed-ledger/${resolvedId}`, {
+        method: 'PUT',
+        body: JSON.stringify(e),
+      });
+      const saved: FeedLedgerEntry = res?.data || e;
+      setFeedLedger((prev) => prev.map((x) => (String(x.id) === String(e.id) ? saved : x)));
+      triggerSavedRefresh('Feed ledger entry updated.');
+    } catch (err) {
+      reportError(err, 'Failed to update feed ledger entry.');
+      throw err;
+    }
+  };
+
+  const handleDeleteFeedLedgerEntry = async (id: string) => {
+    try {
+      const target = feedLedger.find((x) => String(x.id) === String(id));
+      const resolvedId = target?.trackingId || id;
+      await apiFetch(`/api/feed-ledger/${resolvedId}`, { method: 'DELETE' });
+      setFeedLedger((prev) => prev.filter((x) => String(x.id) !== String(id)));
+    } catch (err) {
+      reportError(err, 'Failed to delete feed ledger entry.');
+      throw err;
+    }
+  };
+
+  // Partners & Partner Ledger CRUD handlers (Admin & Super Admin only)
+  const handleAddPartner = async (p: Omit<PartnerProfile, 'id'> & { id?: string }) => {
+    try {
+      const res = await apiFetch('/api/partners', {
+        method: 'POST',
+        body: JSON.stringify(p),
+      });
+      const saved: PartnerProfile = res?.data || { ...p, id: p.id || `partner-${Date.now()}` };
+      setPartners((prev) => [...prev, saved]);
+      triggerSavedRefresh(`Partner "${saved.name}" added.`);
+    } catch (err) {
+      reportError(err, 'Failed to add partner.');
+      throw err;
+    }
+  };
+
+  const handleEditPartner = async (p: PartnerProfile) => {
+    try {
+      const res = await apiFetch(`/api/partners/${p.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(p),
+      });
+      const saved: PartnerProfile = res?.data || p;
+      setPartners((prev) => prev.map((x) => (x.id === p.id ? saved : x)));
+      triggerSavedRefresh(`Partner "${saved.name}" updated.`);
+    } catch (err) {
+      reportError(err, 'Failed to update partner.');
+      throw err;
+    }
+  };
+
+  const handleDeletePartner = async (id: string) => {
+    try {
+      await apiFetch(`/api/partners/${id}`, { method: 'DELETE' });
+      setPartners((prev) => prev.filter((x) => x.id !== id));
+      setPartnerLedger((prev) => prev.filter((x) => x.partnerId !== id));
+    } catch (err) {
+      reportError(err, 'Failed to delete partner.');
+      throw err;
+    }
+  };
+
+  const handleAddPartnerLedgerEntry = async (e: Omit<PartnerLedgerEntry, 'id'> & { id?: string }) => {
+    try {
+      const res = await apiFetch('/api/partner-ledger', {
+        method: 'POST',
+        body: JSON.stringify(e),
+      });
+      const saved: PartnerLedgerEntry = res?.data || { ...e, id: e.id || `pl-${Date.now()}` };
+      setPartnerLedger((prev) => [...prev, saved]);
+      triggerSavedRefresh(
+        `Partner ${saved.entryType === 'cash_in' ? 'Cash In' : 'Cash Out'} recorded (Rs. ${Number(saved.amount).toLocaleString()}).`
+      );
+    } catch (err) {
+      reportError(err, 'Failed to save partner ledger entry.');
+      throw err;
+    }
+  };
+
+  const handleEditPartnerLedgerEntry = async (e: PartnerLedgerEntry) => {
+    try {
+      const resolvedId = e.trackingId || e.id;
+      const res = await apiFetch(`/api/partner-ledger/${resolvedId}`, {
+        method: 'PUT',
+        body: JSON.stringify(e),
+      });
+      const saved: PartnerLedgerEntry = res?.data || e;
+      setPartnerLedger((prev) => prev.map((x) => (String(x.id) === String(e.id) ? saved : x)));
+      triggerSavedRefresh('Partner transaction updated.');
+    } catch (err) {
+      reportError(err, 'Failed to update partner transaction.');
+      throw err;
+    }
+  };
+
+  const handleDeletePartnerLedgerEntry = async (id: string) => {
+    try {
+      const target = partnerLedger.find((x) => String(x.id) === String(id));
+      const resolvedId = target?.trackingId || id;
+      await apiFetch(`/api/partner-ledger/${resolvedId}`, { method: 'DELETE' });
+      setPartnerLedger((prev) => prev.filter((x) => String(x.id) !== String(id)));
+    } catch (err) {
+      reportError(err, 'Failed to delete partner transaction.');
+      throw err;
+    }
+  };
+
   // Sign out handler - explicitly removes session and redirects to /login
   const handleSignOut = () => {
     try {
@@ -2374,6 +2582,10 @@ export default function App() {
               setWorkers([]);
               setBankAccounts([]);
               setFarms([]);
+              setFeedDistributors([]);
+              setFeedLedger([]);
+              setPartners([]);
+              setPartnerLedger([]);
             }
             setCurrentUser(profile);
             try {
@@ -2575,6 +2787,31 @@ export default function App() {
               onDeleteSalaryDisbursal={perms.canDelete ? handleDeleteSalaryDisbursal : undefined}
               onEditAdvanceRecord={perms.canEdit ? handleEditAdvanceRecord : undefined}
               onDeleteAdvanceRecord={perms.canDelete ? handleDeleteAdvanceRecord : undefined}
+              canEdit={perms.canEdit}
+              canDelete={perms.canDelete}
+            />
+          )}
+
+          {effectiveTab === 'ledger' && perms.canViewLedger && (
+            <LedgerView
+              flocks={flocks}
+              bankAccounts={bankAccounts}
+              distributors={feedDistributors}
+              feedLedger={feedLedger}
+              partners={partners}
+              partnerLedger={partnerLedger}
+              onAddDistributor={handleAddFeedDistributor}
+              onEditDistributor={perms.canEdit ? handleEditFeedDistributor : undefined}
+              onDeleteDistributor={perms.canDelete ? handleDeleteFeedDistributor : undefined}
+              onAddFeedLedgerEntry={handleAddFeedLedgerEntry}
+              onEditFeedLedgerEntry={perms.canEdit ? handleEditFeedLedgerEntry : undefined}
+              onDeleteFeedLedgerEntry={perms.canDelete ? handleDeleteFeedLedgerEntry : undefined}
+              onAddPartner={handleAddPartner}
+              onEditPartner={perms.canEdit ? handleEditPartner : undefined}
+              onDeletePartner={perms.canDelete ? handleDeletePartner : undefined}
+              onAddPartnerLedgerEntry={handleAddPartnerLedgerEntry}
+              onEditPartnerLedgerEntry={perms.canEdit ? handleEditPartnerLedgerEntry : undefined}
+              onDeletePartnerLedgerEntry={perms.canDelete ? handleDeletePartnerLedgerEntry : undefined}
               canEdit={perms.canEdit}
               canDelete={perms.canDelete}
             />

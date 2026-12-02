@@ -10,6 +10,7 @@ export type AppNavTab =
   | 'expenses'
   | 'stocks'
   | 'salaries'
+  | 'ledger'
   | 'reports'
   | 'power-consumption'
   | 'farms'
@@ -69,6 +70,7 @@ export interface RolePermissions {
   canAddTransactions: boolean;
   canViewFinancials: boolean;
   canViewSalaries: boolean;
+  canViewLedger: boolean;
   canViewReports: boolean;
   canViewFarms: boolean;
   canManageUsers: boolean;
@@ -94,6 +96,7 @@ export function getRolePermissions(role?: string | null): RolePermissions {
     canAddTransactions: true,
     canViewFinancials: isSuperAdmin || isAdmin,
     canViewSalaries: isSuperAdmin || isAdmin,
+    canViewLedger: isSuperAdmin,
     canViewReports: isSuperAdmin || isAdmin,
     canViewFarms: isSuperAdmin || isAdmin,
     canManageUsers: isSuperAdmin,

@@ -626,6 +626,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           : 0;
       const isProfit = netPerBird >= 0;
 
+      // Shed 1-Bird Economics (all expense heads divided by active birds)
+      const shedExpPerBird = canViewFinancials && u.birds > 0 ? Number((expenses / u.birds).toFixed(2)) : 0;
+      const shedNetPerBird = Number((revPerBird - shedExpPerBird).toFixed(2));
+      const shedMarginPercent =
+        canViewFinancials && effectiveRev > 0
+          ? Number((((effectiveRev - expenses) / effectiveRev) * 100).toFixed(1))
+          : 0;
+      const shedIsProfit = shedNetPerBird >= 0;
+
       const todayMorning = unitEggLogs.reduce((sum, e) => sum + (e.morningEggs || 0), 0);
       const todayEvening = unitEggLogs.reduce((sum, e) => sum + (e.eveningEggs || 0), 0);
       const todayEggs = eggs;
@@ -687,6 +696,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         displayNetPerBird: netPerBird,
         displayMarginPercent: marginPercent,
         isProfit,
+        displayShedExpPerBird: shedExpPerBird,
+        displayShedNetPerBird: shedNetPerBird,
+        displayShedMarginPercent: shedMarginPercent,
+        shedIsProfit,
       };
     });
   }, [canViewFinancials, eggProductions, financials, mortalityLogs, flocks, preset, fromDate, toDate]);
@@ -1770,6 +1783,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               }`}
                             >
                               {unit.displayNetPerBird < 0 ? '-' : '+'}Rs. {Math.abs(unit.displayNetPerBird).toFixed(2)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Section 4 (At End): Shed 1-Bird Economics (Total Expenses Across All Heads) */}
+                    {canViewFinancials && (
+                      <div className="mt-4 pt-3.5 border-t border-slate-200/80">
+                        <div className="text-[11px] font-black uppercase tracking-wider text-slate-400 mb-2 flex items-center justify-between">
+                          <span className="flex items-center space-x-1.5">
+                            <Building2 className="w-3.5 h-3.5 text-indigo-600" />
+                            <span>Shed 1-Bird Economics</span>
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              unit.shedIsProfit
+                                ? 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                                : 'text-rose-800 bg-rose-100 border-rose-300'
+                            }`}
+                          >
+                            {unit.shedIsProfit
+                              ? `+${unit.displayShedMarginPercent}% Profit`
+                              : `${unit.displayShedMarginPercent}% Margin`}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 p-2.5 bg-slate-50/90 rounded-xl border border-slate-200/70 text-xs">
+                          <div className="pr-2 border-r border-slate-200">
+                            <span className="text-[9px] text-slate-500 font-semibold block uppercase">Rev / Bird</span>
+                            <span className="font-bold font-mono text-emerald-700 text-xs sm:text-sm mt-0.5 block">
+                              Rs. {unit.displayRevPerBird.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="px-2 border-r border-slate-200">
+                            <span className="text-[9px] text-slate-500 font-semibold block uppercase">All Exp / Bird</span>
+                            <span className="font-bold font-mono text-rose-600 text-xs sm:text-sm mt-0.5 block">
+                              Rs. {unit.displayShedExpPerBird.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="pl-2">
+                            <span className="text-[9px] text-slate-500 font-semibold block uppercase">Gross Margin</span>
+                            <span
+                              className={`font-black font-mono text-xs sm:text-sm mt-0.5 block ${
+                                unit.shedIsProfit ? 'text-emerald-700' : 'text-rose-600'
+                              }`}
+                            >
+                              {unit.displayShedNetPerBird < 0 ? '-' : '+'}Rs. {Math.abs(unit.displayShedNetPerBird).toFixed(2)}
                             </span>
                           </div>
                         </div>

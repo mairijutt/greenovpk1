@@ -54,6 +54,18 @@ import {
   fetchAllPowerConsumptions,
   upsertPowerConsumption,
   deletePowerConsumption,
+  fetchAllFeedDistributors,
+  upsertFeedDistributor,
+  deleteFeedDistributor,
+  fetchAllFeedLedger,
+  upsertFeedLedgerEntry,
+  deleteFeedLedgerEntry,
+  fetchAllPartners,
+  upsertPartner,
+  deletePartner,
+  fetchAllPartnerLedger,
+  upsertPartnerLedgerEntry,
+  deletePartnerLedgerEntry,
   reconcileFlockBirdHealth,
   StockLinkedExpenseError,
   CreateOnlyConflictError,
@@ -1671,6 +1683,251 @@ apiRouter.delete(
   requireSuperAdmin,
   asyncHandler(async (req, res) => {
     await deletePowerConsumption(req.params.id);
+    res.json({ message: 'success', data: { id: req.params.id } });
+  })
+);
+
+// ==========================================
+// 17. Feed Distributors & Feed Ledger CRUD (Super Admin only)
+// ==========================================
+apiRouter.get(
+  '/feed-distributors',
+  requireSuperAdmin,
+  asyncHandler(async (_req, res) => {
+    const items = await fetchAllFeedDistributors();
+    res.json({ message: 'success', data: { items } });
+  })
+);
+
+apiRouter.post(
+  '/feed-distributors',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const perms = getRolePermissions(req.authUser?.role);
+    const body = req.body || {};
+    if (!String(body.name || '').trim()) {
+      return res.status(400).json({ message: 'Distributor name is required.' });
+    }
+    const payload = perms.canEdit ? body : (({ id: _id, ...rest }) => rest)(body);
+    const saved = await upsertFeedDistributor(payload, undefined, { createOnly: !perms.canEdit });
+    res.json({ message: 'success', data: saved });
+  })
+);
+
+apiRouter.put(
+  '/feed-distributors/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    if (!String(body.name || '').trim()) {
+      return res.status(400).json({ message: 'Distributor name is required.' });
+    }
+    const saved = await upsertFeedDistributor(body, req.params.id);
+    res.json({ message: 'success', data: saved });
+  })
+);
+
+apiRouter.delete(
+  '/feed-distributors/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    await deleteFeedDistributor(req.params.id);
+    res.json({ message: 'success', data: { id: req.params.id } });
+  })
+);
+
+apiRouter.get(
+  '/feed-ledger',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const flockId = getFlockId(req);
+    const distributorId = req.query.distributorId as string | undefined;
+    const paymentBasis = req.query.paymentBasis as string | undefined;
+    const startDate = req.query.startDate as string | undefined;
+    const endDate = req.query.endDate as string | undefined;
+
+    let items = await fetchAllFeedLedger();
+    if (flockId) items = items.filter((it) => Number(it.flockId) === flockId);
+    if (distributorId && distributorId !== 'all') {
+      items = items.filter((it) => String(it.distributorId) === String(distributorId));
+    }
+    if (paymentBasis && paymentBasis !== 'all') {
+      items = items.filter(
+        (it) => String(it.paymentBasis || '').toLowerCase() === paymentBasis.toLowerCase()
+      );
+    }
+    if (startDate || endDate) {
+      items = items.filter((it) => isDateInRange(it.date, startDate, endDate));
+    }
+    res.json({ message: 'success', data: { items } });
+  })
+);
+
+apiRouter.post(
+  '/feed-ledger',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const perms = getRolePermissions(req.authUser?.role);
+    const body = req.body || {};
+    if (!String(body.distributorName || '').trim() || !String(body.distributorId || '').trim()) {
+      return res.status(400).json({ message: 'Distributor is required.' });
+    }
+    if (!String(body.description || '').trim()) {
+      return res.status(400).json({ message: 'Description is required.' });
+    }
+    const debit = Number(body.debit || 0);
+    const credit = Number(body.credit || 0);
+    if ((!Number.isFinite(debit) || debit < 0) || (!Number.isFinite(credit) || credit < 0) || (debit === 0 && credit === 0)) {
+      return res.status(400).json({ message: 'Debit or Credit amount must be greater than 0.' });
+    }
+    const payload = perms.canEdit
+      ? body
+      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(body);
+    const saved = await upsertFeedLedgerEntry(payload, undefined, { createOnly: !perms.canEdit });
+    res.json({ message: 'success', data: saved });
+  })
+);
+
+apiRouter.put(
+  '/feed-ledger/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const debit = Number(body.debit ?? 0);
+    const credit = Number(body.credit ?? 0);
+    if ((!Number.isFinite(debit) || debit < 0) || (!Number.isFinite(credit) || credit < 0) || (debit === 0 && credit === 0)) {
+      return res.status(400).json({ message: 'Debit or Credit amount must be greater than 0.' });
+    }
+    const saved = await upsertFeedLedgerEntry(body, req.params.id);
+    res.json({ message: 'success', data: saved });
+  })
+);
+
+apiRouter.delete(
+  '/feed-ledger/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    await deleteFeedLedgerEntry(req.params.id);
+    res.json({ message: 'success', data: { id: req.params.id } });
+  })
+);
+
+// ==========================================
+// 18. Partners & Partner Ledger CRUD (Super Admin only)
+// ==========================================
+apiRouter.get(
+  '/partners',
+  requireSuperAdmin,
+  asyncHandler(async (_req, res) => {
+    const items = await fetchAllPartners();
+    res.json({ message: 'success', data: { items } });
+  })
+);
+
+apiRouter.post(
+  '/partners',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const perms = getRolePermissions(req.authUser?.role);
+    const body = req.body || {};
+    if (!String(body.name || '').trim()) {
+      return res.status(400).json({ message: 'Partner name is required.' });
+    }
+    const initInv = Number(body.initialInvestment || 0);
+    if (!Number.isFinite(initInv) || initInv < 0) {
+      return res.status(400).json({ message: 'Initial investment cannot be negative.' });
+    }
+    const payload = perms.canEdit ? body : (({ id: _id, ...rest }) => rest)(body);
+    const saved = await upsertPartner(payload, undefined, { createOnly: !perms.canEdit });
+    res.json({ message: 'success', data: saved });
+  })
+);
+
+apiRouter.put(
+  '/partners/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    if (!String(body.name || '').trim()) {
+      return res.status(400).json({ message: 'Partner name is required.' });
+    }
+    const saved = await upsertPartner(body, req.params.id);
+    res.json({ message: 'success', data: saved });
+  })
+);
+
+apiRouter.delete(
+  '/partners/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    await deletePartner(req.params.id);
+    res.json({ message: 'success', data: { id: req.params.id } });
+  })
+);
+
+apiRouter.get(
+  '/partner-ledger',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const partnerId = req.query.partnerId as string | undefined;
+    const entryType = req.query.entryType as string | undefined;
+    const startDate = req.query.startDate as string | undefined;
+    const endDate = req.query.endDate as string | undefined;
+
+    let items = await fetchAllPartnerLedger();
+    if (partnerId && partnerId !== 'all') {
+      items = items.filter((it) => String(it.partnerId) === String(partnerId));
+    }
+    if (entryType && entryType !== 'all') {
+      items = items.filter((it) => it.entryType === entryType);
+    }
+    if (startDate || endDate) {
+      items = items.filter((it) => isDateInRange(it.date, startDate, endDate));
+    }
+    res.json({ message: 'success', data: { items } });
+  })
+);
+
+apiRouter.post(
+  '/partner-ledger',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const perms = getRolePermissions(req.authUser?.role);
+    const body = req.body || {};
+    if (!String(body.partnerId || '').trim() || !String(body.partnerName || '').trim()) {
+      return res.status(400).json({ message: 'Partner selection is required.' });
+    }
+    const amount = Number(body.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ message: 'Transaction amount must be greater than 0.' });
+    }
+    const payload = perms.canEdit
+      ? body
+      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(body);
+    const saved = await upsertPartnerLedgerEntry(payload, undefined, { createOnly: !perms.canEdit });
+    res.json({ message: 'success', data: saved });
+  })
+);
+
+apiRouter.put(
+  '/partner-ledger/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const amount = Number(body.amount ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ message: 'Transaction amount must be greater than 0.' });
+    }
+    const saved = await upsertPartnerLedgerEntry(body, req.params.id);
+    res.json({ message: 'success', data: saved });
+  })
+);
+
+apiRouter.delete(
+  '/partner-ledger/:id',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    await deletePartnerLedgerEntry(req.params.id);
     res.json({ message: 'success', data: { id: req.params.id } });
   })
 );
