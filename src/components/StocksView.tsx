@@ -109,7 +109,7 @@ export const StocksView: React.FC<StocksViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [jumpPageInput, setJumpPageInput] = useState<string>('');
-  const recordsPerPage = 10;
+  const [recordsPerPage, setRecordsPerPage] = useState<number>(10);
 
   // Persistent Stock Records Ledger (starts with 145 authentic records, accepts new entries)
   const [allStockRecords, setAllStockRecords] = useState<StockRecord[]>(() => {
@@ -1925,10 +1925,27 @@ export const StocksView: React.FC<StocksViewProps> = ({
                   </button>
                 </div>
               )}
+              {/* Page Size Selector */}
+              <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
+                <span>Page Size:</span>
+                <select
+                  value={recordsPerPage}
+                  onChange={(e) => {
+                    setRecordsPerPage(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                  className="border border-slate-200 rounded px-2 py-1 bg-white text-slate-800 text-xs font-bold cursor-pointer"
+                >
+                  <option value={10}>10 per page</option>
+                  <option value={20}>20 per page</option>
+                  <option value={50}>50 per page</option>
+                  <option value={100}>100 per page</option>
+                </select>
+              </div>
             </div>
           </div>
 
-          {/* Table Card for Stock Registry with 10 records per page */}
+          {/* Table Card for Stock Registry with configurable records per page */}
           <TableCard
             title={`${
               selectedHead === 'all' ? 'All Stock' : STOCK_HEAD_META[selectedHead].label + ' Stock'
@@ -1936,7 +1953,7 @@ export const StocksView: React.FC<StocksViewProps> = ({
             subtitle={
               filteredShipments.length === 0
                 ? `No ${selectedHead === 'all' ? 'stock' : STOCK_HEAD_META[selectedHead].label.toLowerCase()} records found for ${selectedUnit === 'all' ? 'all units' : selectedUnit}`
-                : `Showing shipments ${startIndex + 1} to ${Math.min(startIndex + recordsPerPage, filteredShipments.length)} of ${filteredShipments.length} records (10 per page)`
+                : `Showing shipments ${startIndex + 1} to ${Math.min(startIndex + recordsPerPage, filteredShipments.length)} of ${filteredShipments.length} records (${recordsPerPage} per page)`
             }
             badge={
               <div className="flex items-center space-x-2">

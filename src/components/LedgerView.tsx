@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpenCheck,
   Wheat,
@@ -18,6 +18,10 @@ import {
   AlertCircle,
   ArrowUpDown,
   Eye,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
 } from 'lucide-react';
 import {
   BankAccount,
@@ -102,6 +106,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [feedStartDate, setFeedStartDate] = useState('');
   const [feedEndDate, setFeedEndDate] = useState('');
   const [feedSortDesc, setFeedSortDesc] = useState(false);
+  const [feedPage, setFeedPage] = useState(1);
+  const [feedPageSize, setFeedPageSize] = useState(10);
   const [viewingFeedRow, setViewingFeedRow] = useState<
     (FeedLedgerEntry & { displaySr: number; runningBalance: number }) | null
   >(null);
@@ -172,6 +178,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [partnerSearch, setPartnerSearch] = useState('');
   const [partnerStartDate, setPartnerStartDate] = useState('');
   const [partnerEndDate, setPartnerEndDate] = useState('');
+  const [partnerPage, setPartnerPage] = useState(1);
+  const [partnerPageSize, setPartnerPageSize] = useState(10);
 
   // Partner Modals
   const [showPartnerModal, setShowPartnerModal] = useState(false);
@@ -414,15 +422,31 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       closingBalance: running,
       rows,
     };
-  }, [
-    partners,
-    partnerLedger,
-    selectedPartnerId,
-    partnerTypeFilter,
-    partnerStartDate,
-    partnerEndDate,
-    partnerSearch,
-  ]);
+  }, [partners, partnerLedger, selectedPartnerId, partnerTypeFilter, partnerSearch, partnerStartDate, partnerEndDate]);
+
+  useEffect(() => {
+    setFeedPage(1);
+  }, [selectedUnit, selectedDistributorId, basisFilter, feedSearch, feedStartDate, feedEndDate, feedSortDesc, feedPageSize]);
+
+  useEffect(() => {
+    setPartnerPage(1);
+  }, [selectedPartnerId, partnerTypeFilter, partnerSearch, partnerStartDate, partnerEndDate, partnerPageSize]);
+
+  const feedTotalPages = Math.max(1, Math.ceil(feedRowsWithRunningBalance.rows.length / feedPageSize));
+  const safeFeedPage = Math.min(feedPage, feedTotalPages);
+  const feedStartIdx = (safeFeedPage - 1) * feedPageSize;
+  const paginatedFeedRows = useMemo(
+    () => feedRowsWithRunningBalance.rows.slice(feedStartIdx, feedStartIdx + feedPageSize),
+    [feedRowsWithRunningBalance.rows, feedStartIdx, feedPageSize]
+  );
+
+  const partnerTotalPages = Math.max(1, Math.ceil(partnerLedgerComputed.rows.length / partnerPageSize));
+  const safePartnerPage = Math.min(partnerPage, partnerTotalPages);
+  const partnerStartIdx = (safePartnerPage - 1) * partnerPageSize;
+  const paginatedPartnerRows = useMemo(
+    () => partnerLedgerComputed.rows.slice(partnerStartIdx, partnerStartIdx + partnerPageSize),
+    [partnerLedgerComputed.rows, partnerStartIdx, partnerPageSize]
+  );
 
   // ---------- HANDLERS: FEED DISTRIBUTOR ----------
   const openAddDistributorModal = () => {
@@ -1314,7 +1338,23 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mr-1">
+                  <span>Page Size:</span>
+                  <select
+                    value={feedPageSize}
+                    onChange={(e) => {
+                      setFeedPageSize(Number(e.target.value));
+                      setFeedPage(1);
+                    }}
+                    className="border border-slate-200 rounded px-2 py-1 bg-white text-slate-800 text-xs font-bold cursor-pointer"
+                  >
+                    <option value={10}>10 per page</option>
+                    <option value={20}>20 per page</option>
+                    <option value={50}>50 per page</option>
+                    <option value={100}>100 per page</option>
+                  </select>
+                </div>
                 <button
                   type="button"
                   onClick={() => setFeedSortDesc((prev) => !prev)}
@@ -1370,7 +1410,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    feedRowsWithRunningBalance.rows.map((row) => (
+                    paginatedFeedRows.map((row) => (
                       <tr
                         key={row.id}
                         onClick={() => setViewingFeedRow(row)}
@@ -1478,6 +1518,60 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 )}
               </table>
             </div>
+
+            {feedRowsWithRunningBalance.rows.length > 0 && (
+              <div className="px-4 py-3 border border-slate-200 rounded-xl bg-slate-50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+                <div className="text-slate-600">
+                  Showing <span className="font-bold">{feedStartIdx + 1}</span> to{' '}
+                  <span className="font-bold">
+                    {Math.min(feedStartIdx + feedPageSize, feedRowsWithRunningBalance.rows.length)}
+                  </span>{' '}
+                  of <span className="font-bold">{feedRowsWithRunningBalance.rows.length}</span> entries ({feedPageSize} per page)
+                </div>
+
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setFeedPage(1)}
+                    disabled={safeFeedPage === 1}
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 cursor-pointer"
+                    title="First Page"
+                  >
+                    <ChevronsLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFeedPage((p) => Math.max(1, p - 1))}
+                    disabled={safeFeedPage === 1}
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 cursor-pointer"
+                    title="Previous Page"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="px-3 py-1 font-bold bg-white border border-slate-200 rounded-lg">
+                    Page {safeFeedPage} of {feedTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFeedPage((p) => Math.min(feedTotalPages, p + 1))}
+                    disabled={safeFeedPage >= feedTotalPages}
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 cursor-pointer"
+                    title="Next Page"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFeedPage(feedTotalPages)}
+                    disabled={safeFeedPage >= feedTotalPages}
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 cursor-pointer"
+                    title="Last Page"
+                  >
+                    <ChevronsRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1750,7 +1844,23 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   Rs. {fmtNum(partnerLedgerComputed.totalInitial)}
                 </strong>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mr-1">
+                  <span>Page Size:</span>
+                  <select
+                    value={partnerPageSize}
+                    onChange={(e) => {
+                      setPartnerPageSize(Number(e.target.value));
+                      setPartnerPage(1);
+                    }}
+                    className="border border-slate-200 rounded px-2 py-1 bg-white text-slate-800 text-xs font-bold cursor-pointer"
+                  >
+                    <option value={10}>10 per page</option>
+                    <option value={20}>20 per page</option>
+                    <option value={50}>50 per page</option>
+                    <option value={100}>100 per page</option>
+                  </select>
+                </div>
                 <button
                   type="button"
                   onClick={() => handleExportPartner('csv')}
@@ -1784,7 +1894,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {partnerLedgerComputed.totalInitial > 0 && (
+                  {safePartnerPage === 1 && partnerLedgerComputed.totalInitial > 0 && (
                     <tr className="bg-slate-50 font-semibold text-slate-800">
                       <td className="py-2.5 px-3 font-mono text-slate-600">—</td>
                       <td className="py-2.5 px-3">
@@ -1823,7 +1933,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    partnerLedgerComputed.rows.map((row) => (
+                    paginatedPartnerRows.map((row) => (
                       <tr
                         key={row.id}
                         onClick={() => setViewingPartnerRow(row)}
@@ -1921,6 +2031,60 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 )}
               </table>
             </div>
+
+            {partnerLedgerComputed.rows.length > 0 && (
+              <div className="px-4 py-3 border border-slate-200 rounded-xl bg-slate-50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+                <div className="text-slate-600">
+                  Showing <span className="font-bold">{partnerStartIdx + 1}</span> to{' '}
+                  <span className="font-bold">
+                    {Math.min(partnerStartIdx + partnerPageSize, partnerLedgerComputed.rows.length)}
+                  </span>{' '}
+                  of <span className="font-bold">{partnerLedgerComputed.rows.length}</span> transactions ({partnerPageSize} per page)
+                </div>
+
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setPartnerPage(1)}
+                    disabled={safePartnerPage === 1}
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 cursor-pointer"
+                    title="First Page"
+                  >
+                    <ChevronsLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPartnerPage((p) => Math.max(1, p - 1))}
+                    disabled={safePartnerPage === 1}
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 cursor-pointer"
+                    title="Previous Page"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="px-3 py-1 font-bold bg-white border border-slate-200 rounded-lg">
+                    Page {safePartnerPage} of {partnerTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPartnerPage((p) => Math.min(partnerTotalPages, p + 1))}
+                    disabled={safePartnerPage >= partnerTotalPages}
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 cursor-pointer"
+                    title="Next Page"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPartnerPage(partnerTotalPages)}
+                    disabled={safePartnerPage >= partnerTotalPages}
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 cursor-pointer"
+                    title="Last Page"
+                  >
+                    <ChevronsRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
