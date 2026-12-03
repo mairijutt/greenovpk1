@@ -748,6 +748,73 @@ async function runInitialization(): Promise<void> {
     await alignSequence('FeedLedger');
     await setMeta('feed_ledger_unit1_seeded_v1');
   }
+
+  // 4g-4. Unit 3 Initial Crystal Feed (MPS - Unit 3) Distributor & 20 Ledger Entries
+  if (!(await hasMeta('feed_ledger_unit3_crystal_seeded_v1'))) {
+    const u3Dists = liveFeedDistributors.filter((d) => d.id === 'dist-crystal-feed-unit3');
+    for (const d of u3Dists) {
+      const fid = flockIdFromInput(d.flockId, d.flockName);
+      await pool.query(
+        `INSERT INTO public."FeedDistributor" (id, name, "accountCode", "accountTitle", "contactPerson", phone, address, "flockId", "flockName", "openingBalance", notes, "createdAt", "updatedAt")
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW(),NOW())
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          d.id,
+          d.name,
+          d.accountCode || '',
+          d.accountTitle || '',
+          d.contactPerson || '',
+          d.phone || '',
+          d.address || '',
+          fid,
+          d.flockName || flockNameForId(fid),
+          Number(d.openingBalance || 0),
+          d.notes || '',
+        ]
+      );
+    }
+
+    const u3Rows = liveFeedLedgerEntries.filter(
+      (row) => row.distributorId === 'dist-crystal-feed-unit3'
+    );
+    for (const row of u3Rows) {
+      const fid = flockIdFromInput(row.flockId, row.flockName);
+      await pool.query(
+        `INSERT INTO public."FeedLedger" (
+           "clientId", "srNo", "distributorId", "distributorName", "flockId", "flockName",
+           date, "voucherNo", "vehicleNo", "entryType", "paymentBasis", description, "subParty",
+           qty, rate, amount, discount, freight, addition, debit, credit, notes, "createdAt", "updatedAt"
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,NOW(),NOW())
+         ON CONFLICT ("clientId") DO NOTHING`,
+        [
+          row.id,
+          row.srNo ?? null,
+          row.distributorId,
+          row.distributorName,
+          fid,
+          row.flockName || flockNameForId(fid),
+          row.date,
+          row.voucherNo || '',
+          row.vehicleNo || '',
+          row.entryType,
+          row.paymentBasis,
+          row.description,
+          row.subParty || '',
+          Number(row.qty || 0),
+          Number(row.rate || 0),
+          Number(row.amount || 0),
+          Number(row.discount || 0),
+          Number(row.freight || 0),
+          Number(row.addition || 0),
+          Number(row.debit || 0),
+          Number(row.credit || 0),
+          row.notes || '',
+        ]
+      );
+    }
+    await alignSequence('FeedLedger');
+    await setMeta('feed_ledger_unit3_crystal_seeded_v1');
+  }
 }
 
 export async function ensureDbInitialized(): Promise<void> {

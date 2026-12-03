@@ -40,6 +40,19 @@ export const liveFeedDistributors: FeedDistributor[] = [
     openingBalance: 0,
     notes: 'Unit 1 New Birds Feed Ledger 14-S / 11-A / 11-B / 11-C / 12 / 13-C1 / 13-C2 (10% Discount + Rs. 150/bag Sales Tax). Statement Feb–Dec 2026.',
   },
+  {
+    id: 'dist-crystal-feed-unit3',
+    name: 'Crystal Feed (MPS - Unit 3)',
+    accountCode: 'MPS-AA-U3',
+    accountTitle: 'A & A FARM (AMJAD NAWAZ BHATI SB) MANGA PULL (NEW BIRDS)',
+    contactPerson: 'Shabaz Bhai / Rana Adeel',
+    phone: '',
+    address: 'MPS Office / Crystal Feed (Manga Pull - Unit 3 Initial Supplier)',
+    flockId: '10',
+    flockName: 'Unit 3',
+    openingBalance: 0,
+    notes: 'Unit 3 Initial Feed Trader (Crystal Feed / MPS) prior to switching to Mukhtar Feeds — 14-S / 11-A / 11-B / 11-C (10% Discount + Rs. 150/bag Sales Tax). Statement Feb–Dec 2026.',
+  },
 ];
 
 interface RawPdfRow {
@@ -667,6 +680,31 @@ const RAW_CRYSTAL_UNIT1_ROWS: RawPdfRow[] = [
   cfSale10(121, '2026-12-01', '5115', '13-C2', 6390, 200),
 ];
 
+// Unit 3 Initial Feed Trader Ledger — Crystal Feed (MPS) (Manga Pull New Birds Unit 3, Feb–Dec 2026)
+// Totals: 1,360 Bags, Debit Rs. 8,664,027, Credit Rs. 7,164,027, Closing Balance Rs. 1,500,000 Dr
+const RAW_CRYSTAL_UNIT3_ROWS: RawPdfRow[] = [
+  cfAdj(1, '2026-02-25', 'OPENING BALANCE', 'OPENING BALANCE', 0, 'OPENING'),
+  cfSale10(2, '2026-03-24', '10226', '14-S', 7720, 50),
+  cfSale10(3, '2026-04-01', '10475', '11-A', 7013, 100),
+  cfSale10(4, '2026-04-03', '10554', '11-A', 7013, 100),
+  cfSale10(5, '2026-04-20', '19458', '11-B', 7013, 100),
+  cfSale10(6, '2026-04-24', '11011', '11-B', 6913, 120),
+  cfSale10(7, '2026-05-02', '11324', '11-B', 6913, 150),
+  cfSale10(8, '2026-05-11', '11542', '11-B', 6913, 100),
+  cfSale10(9, '2026-05-16', '11652', '11-C', 6913, 160),
+  cfSale10(10, '2026-05-18', '11715', '11-B', 6913, 160),
+  cfSale10(11, '2026-05-30', '12068', '11-C', 6913, 160),
+  cfSale10(12, '2026-06-05', '12201', '11-C', 6463, 160),
+  cfReceipt(13, '2026-06-12', 'CRYSTAL FEED • MPS A/C', 'ONLINE RECEIVED BY FAYYAZ HUSSAIN C/O CRYSTAL FEED BANK AL FALAH A/C THROUGH A & A FARM SLIP # 26702836(RS.4000000/=)', 2000000, 'SLIP-26702836'),
+  cfReceipt(14, '2026-09-30', 'WARDA TRADERS', 'ONLINE RECEIVED BY WARDA TRADERS MEEZAN BANK A/C THROUGH A & A FARM', 500000, 'MEEZAN'),
+  cfReceipt(15, '2026-10-21', 'MPS OFFICE • CASH', 'CASH RECEIVED BY SHABAZ BHAI AT MPS OFFICE THROUGH RANA ADEEL (RS.2181750/=)', 1164027, 'CASH'),
+  cfReceipt(16, '2026-10-30', 'MPS OFFICE • CASH', 'CASH RECEIVED BY SHABAZ BHAI AT MPS OFFICE THROUGH RANA ADEEL (RS.31,26,000/=)', 500000, 'CASH'),
+  cfReceipt(17, '2026-11-04', 'MPS OFFICE • CASH', 'CASH RECEIVED BY SHABAZ BHAI AT MPS OFFICE THROUGH RANA ADEEL (RS.31,67,500/=)', 500000, 'CASH'),
+  cfReceipt(18, '2026-11-11', 'WARDA TRADERS • MEEZAN', 'ONLINE RECEIVED BY WARDA TRADERS MEEZAN BANK A/C THROUGH A & A FARM (RS.2000,000/=)', 500000, 'MEEZAN'),
+  cfReceipt(19, '2026-11-18', 'MPS OFFICE • CASH', 'CASH RECEIVED BY SHABAZ BHAI AT MPS OFFICE THROUGH RANA ADEEL (RS.22,17,850/=)', 500000, 'CASH'),
+  cfReceipt(20, '2026-12-01', 'MPS OFFICE', 'CASH RECEIVED BY SHABAZ BHAI AT MPS OFFICE THROUGH RANA ADEEL (RS.1742800/=)', 1500000, 'CASH'),
+];
+
 export const liveFeedLedgerEntries: FeedLedgerEntry[] = [
   ...RAW_MUKHTAR_ROWS.map((row) => ({
     id: `fl-mukhtar-${row.srNo}`,
@@ -723,6 +761,30 @@ export const liveFeedLedgerEntries: FeedLedgerEntry[] = [
     distributorName: 'Crystal Feed (MPS - Unit 1)',
     flockId: '8',
     flockName: 'Unit 1',
+    date: row.date,
+    voucherNo: row.voucherNo,
+    vehicleNo: row.vehicleNo,
+    entryType: row.entryType,
+    paymentBasis: row.paymentBasis,
+    description: row.description,
+    subParty: row.subParty,
+    qty: row.qty,
+    rate: row.rate,
+    amount: row.amount,
+    discount: row.discount,
+    freight: row.freight,
+    addition: row.addition,
+    debit: row.debit,
+    credit: row.credit,
+    notes: '',
+  })),
+  ...RAW_CRYSTAL_UNIT3_ROWS.map((row) => ({
+    id: `fl-crystal-u3-${row.srNo}`,
+    srNo: row.srNo,
+    distributorId: 'dist-crystal-feed-unit3',
+    distributorName: 'Crystal Feed (MPS - Unit 3)',
+    flockId: '10',
+    flockName: 'Unit 3',
     date: row.date,
     voucherNo: row.voucherNo,
     vehicleNo: row.vehicleNo,

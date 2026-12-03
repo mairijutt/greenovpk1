@@ -1187,7 +1187,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             onDeleteDistributor &&
                             distributor.id !== 'dist-mukhtar-feeds' &&
                             distributor.id !== 'dist-crystal-feed-unit2' &&
-                            distributor.id !== 'dist-crystal-feed-unit1' && (
+                            distributor.id !== 'dist-crystal-feed-unit1' &&
+                            distributor.id !== 'dist-crystal-feed-unit3' && (
                             <button
                               type="button"
                               onClick={() => onDeleteDistributor(distributor.id)}
