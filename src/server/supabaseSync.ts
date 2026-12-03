@@ -335,6 +335,13 @@ async function runInitialization(): Promise<void> {
     await setMeta('sale_gift_v1');
   }
 
+  if (!(await hasMeta('sale_loose_v1'))) {
+    await pool.query(`
+      ALTER TABLE public."Sale" ADD COLUMN IF NOT EXISTS "isLooseSale" boolean NOT NULL DEFAULT false;
+    `);
+    await setMeta('sale_loose_v1');
+  }
+
   // 4. One-Time Idempotent Seeding (only when empty & not previously seeded)
   // 4a. Users
   if (!(await hasMeta('users_seeded_v1'))) {
@@ -1388,6 +1395,7 @@ export async function fetchAllSales() {
     const totalAmount = Number(r.totalAmount || 0);
     const uiHead = normalizeSaleHeadForUi(r.head);
     const isGift = Boolean(r.isGift) || (uiHead === 'EGG' && totalAmount === 0 && qty > 0);
+    const isLooseSale = !isGift && Boolean(r.isLooseSale);
     const rate = isGift
       ? 0
       : r.rate !== null && r.rate !== undefined
@@ -1407,13 +1415,20 @@ export async function fetchAllSales() {
       unitPrice: rate,
       rate,
       isGift,
+      isLooseSale,
       attachment: r.attachment || null,
       head: uiHead,
       category: uiHead,
       totalAmount,
       amount: totalAmount,
       notes: r.notes || '',
-      description: r.notes || (isGift ? `Gift Eggs — ${r.partyName || 'Recipient'}` : `${uiHead} Sale`),
+      description:
+        r.notes ||
+        (isGift
+          ? `Gift Eggs — ${r.partyName || 'Recipient'}`
+          : isLooseSale
+          ? `Loose Eggs Sale — ${r.partyName || 'Buyer'}`
+          : `${uiHead} Sale`),
       grade: r.grade || 'standard',
       averageWeight: Number(r.averageWeight || 60),
       cashPayment: isGift ? 0 : Number(r.cashPayment || 0),
@@ -1430,6 +1445,33 @@ export async function fetchAllSales() {
       looseEggs: r.looseEggs ?? undefined,
       createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : dIso,
       updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : dIso,
+    };
+  });
+}
+
+export async function fetchLooseEggSaleQuantities() {
+  const res = await pool.query(
+    `SELECT id, "clientId", "saleDate", "flockId", "itemsSold", head, "isLooseSale", "isGift"
+     FROM public."Sale"
+     WHERE "isLooseSale" = true AND COALESCE("isGift", false) = false
+     ORDER BY "saleDate" DESC, id DESC`
+  );
+  return res.rows.map((r: any) => {
+    const fid = Number(r.flockId) || 8;
+    const dStr = r.saleDate ? new Date(r.saleDate).toISOString().split('T')[0] : '';
+    const qty = Number(r.itemsSold || 0);
+    return {
+      id: r.clientId || `sale-${r.id}`,
+      date: dStr,
+      saleDate: dStr,
+      flockId: fid,
+      flockName: flockNameForId(fid),
+      head: normalizeSaleHeadForUi(r.head),
+      itemsSold: qty,
+      quantity: qty,
+      isLooseSale: true,
+      isGift: false,
+      type: 'Income',
     };
   });
 }
@@ -1482,8 +1524,15 @@ export async function upsertSale(
       ? Boolean(prev.isGift)
       : String(sale.paymentMethod || '').toLowerCase() === 'gift' ||
         (rawHead === 'EGG' && rawTotalAmount === 0 && itemsSold > 0);
+  const isLooseSale =
+    !isGift &&
+    (sale.isLooseSale !== undefined
+      ? Boolean(sale.isLooseSale)
+      : prev.isLooseSale !== undefined
+      ? Boolean(prev.isLooseSale)
+      : false);
 
-  const head = isGift ? 'EGG' : rawHead;
+  const head = isGift || isLooseSale ? 'EGG' : rawHead;
   const totalAmount = isGift ? 0 : rawTotalAmount;
   const rate = isGift
     ? 0
@@ -1521,8 +1570,8 @@ export async function upsertSale(
 
   if (targetId > 0) {
     const res = await pool.query(
-      `INSERT INTO public."Sale" (id, "saleDate", "flockId", "itemsSold", attachment, head, "totalAmount", notes, "cashPayment", "onlinePayment", "partyName", "vehicleNumber", "challanNo", "clientId", rate, "bankId", "bankName", "paymentMethod", cartons, trays, "looseEggs", "isGift", "createdAt", "updatedAt")
-       VALUES ($1,$2,$3,$4,$5,$6::"Sale_Head",$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,NOW(),NOW())
+      `INSERT INTO public."Sale" (id, "saleDate", "flockId", "itemsSold", attachment, head, "totalAmount", notes, "cashPayment", "onlinePayment", "partyName", "vehicleNumber", "challanNo", "clientId", rate, "bankId", "bankName", "paymentMethod", cartons, trays, "looseEggs", "isGift", "isLooseSale", "createdAt", "updatedAt")
+       VALUES ($1,$2,$3,$4,$5,$6::"Sale_Head",$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,NOW(),NOW())
        ON CONFLICT (id) DO UPDATE SET
          "saleDate" = EXCLUDED."saleDate",
          "flockId" = EXCLUDED."flockId",
@@ -1545,6 +1594,7 @@ export async function upsertSale(
          trays = EXCLUDED.trays,
          "looseEggs" = EXCLUDED."looseEggs",
          "isGift" = EXCLUDED."isGift",
+         "isLooseSale" = EXCLUDED."isLooseSale",
          "updatedAt" = NOW()
        RETURNING *`,
       [
@@ -1552,22 +1602,22 @@ export async function upsertSale(
         cashPayment, onlinePayment, partyName, vehicleNumber, challanNo, clientId || prev.clientId || null,
         rate, bankId, bankName, paymentMethod,
         sale.cartons ?? prev.cartons ?? null, sale.trays ?? prev.trays ?? null, sale.looseEggs ?? prev.looseEggs ?? null,
-        isGift,
+        isGift, isLooseSale,
       ]
     );
     await alignSequence('Sale');
     return res.rows[0];
   } else {
     const res = await pool.query(
-      `INSERT INTO public."Sale" ("saleDate", "flockId", "itemsSold", attachment, head, "totalAmount", notes, "cashPayment", "onlinePayment", "partyName", "vehicleNumber", "challanNo", "clientId", rate, "bankId", "bankName", "paymentMethod", cartons, trays, "looseEggs", "isGift", "createdAt", "updatedAt")
-       VALUES ($1,$2,$3,$4,$5::"Sale_Head",$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW(),NOW())
+      `INSERT INTO public."Sale" ("saleDate", "flockId", "itemsSold", attachment, head, "totalAmount", notes, "cashPayment", "onlinePayment", "partyName", "vehicleNumber", "challanNo", "clientId", rate, "bankId", "bankName", "paymentMethod", cartons, trays, "looseEggs", "isGift", "isLooseSale", "createdAt", "updatedAt")
+       VALUES ($1,$2,$3,$4,$5::"Sale_Head",$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,NOW(),NOW())
        RETURNING *`,
       [
         dateIso, fid, itemsSold, sale.attachment || null, head, totalAmount, notes,
         cashPayment, onlinePayment, partyName, vehicleNumber, challanNo, clientId,
         rate, bankId, bankName, paymentMethod,
         sale.cartons ?? null, sale.trays ?? null, sale.looseEggs ?? null,
-        isGift,
+        isGift, isLooseSale,
       ]
     );
     return res.rows[0];

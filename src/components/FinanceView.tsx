@@ -34,8 +34,9 @@ import {
   AlertTriangle,
   Boxes,
   Gift,
+  Egg,
 } from 'lucide-react';
-import { FinancialRecord, BankAccount, Flock } from '../types/farm.ts';
+import { FinancialRecord, BankAccount, Flock, EggProduction } from '../types/farm.ts';
 import { BankFormModal } from './BankFormModal.tsx';
 import {
   EXPENSE_HEADS_21,
@@ -48,6 +49,12 @@ import {
   unitWiseSalesSummary,
 } from '../data/liveSales.ts';
 import { getInitialUrlFilters } from '../utils/urlFilters.ts';
+import {
+  isGiftSaleRecord,
+  isLooseEggSaleRecord,
+  sumLooseEggsSold,
+  matchesUnitScope,
+} from '../utils/eggSales.ts';
 import { downloadRecordsCSV, downloadRecordsPDF } from '../utils/exportRecords.ts';
 import {
   StatCard,
@@ -67,6 +74,7 @@ import {
 interface FinanceViewProps {
   financials: FinancialRecord[];
   flocks?: Flock[];
+  eggProductions?: EggProduction[];
   onAddTransaction: (record: FinancialRecord) => Promise<void> | void;
   onEditTransaction?: (updated: FinancialRecord) => Promise<void> | void;
   onDeleteTransaction?: (record: FinancialRecord) => Promise<void> | void;
@@ -80,19 +88,10 @@ interface FinanceViewProps {
 
 const ALL_EXPENSE_HEADS = Array.from(new Set([...EXPENSE_HEADS_21, 'EQUIPMENT']));
 
-const isGiftSaleRecord = (fin: FinancialRecord): boolean => {
-  if (fin.type !== 'Income') return false;
-  const head = (fin.head || fin.category || '').toUpperCase();
-  return (
-    Boolean(fin.isGift) ||
-    String(fin.paymentMethod || '').toLowerCase() === 'gift' ||
-    (head.includes('EGG') && Number(fin.amount || 0) === 0 && Number(fin.quantity || 0) > 0)
-  );
-};
-
 export const FinanceView: React.FC<FinanceViewProps> = ({
   financials,
   flocks = [],
+  eggProductions = [],
   onAddTransaction,
   onEditTransaction,
   onDeleteTransaction,
@@ -206,7 +205,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [showQuickBankModal, setShowQuickBankModal] = useState(false);
 
   const [pricingDriver, setPricingDriver] = useState<'amount' | 'price'>('amount');
-  const [saleMode, setSaleMode] = useState<'actual' | 'gift'>('actual');
+  const [saleMode, setSaleMode] = useState<'actual' | 'loose' | 'gift'>('actual');
 
   const [newRecord, setNewRecord] = useState<{
     date: string;
@@ -370,7 +369,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       const finHead = fin.head || fin.category;
       const matchesHead =
         selectedHead === 'all' ||
-        (selectedHead === 'GIFT' ? isGiftSaleRecord(fin) : finHead === selectedHead);
+        (selectedHead === 'GIFT'
+          ? isGiftSaleRecord(fin)
+          : selectedHead === 'LOOSE'
+          ? isLooseEggSaleRecord(fin)
+          : finHead === selectedHead);
 
       // Date match
       const matchesFrom = !fromDate || fin.date >= fromDate;
@@ -415,7 +418,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       .reduce((s, r: any) => s + (r.cashPayment || 0), 0);
   }, [filtered]);
 
-  // Split into Eggs Sold (Paid + Gifted) vs Other Items Sold (Manure, Bags, Culls, Scrap, etc.)
+  // Split into Eggs Sold (Regular + Loose + Gifted) vs Other Items Sold (Manure, Bags, Culls, Scrap, etc.)
   const eggSalesData = useMemo(() => {
     const saleRecords = filtered.filter((f) => f.type === 'Income');
     const eggRecords = saleRecords.filter((f) => {
@@ -423,23 +426,33 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       return head.includes('EGG');
     });
     const giftEggRecords = eggRecords.filter(isGiftSaleRecord);
-    const paidEggRecords = eggRecords.filter((f) => !isGiftSaleRecord(f));
+    const looseEggRecords = eggRecords.filter(isLooseEggSaleRecord);
+    const regularEggRecords = eggRecords.filter(
+      (f) => !isGiftSaleRecord(f) && !isLooseEggSaleRecord(f)
+    );
     const otherRecords = saleRecords.filter((f) => {
       const head = (f.head || f.category || '').toUpperCase();
       return !head.includes('EGG');
     });
 
-    const paidEggsSold = paidEggRecords.reduce((acc, curr: any) => {
+    const regularEggsSold = regularEggRecords.reduce((acc, curr: any) => {
       if (typeof curr.quantity === 'number' && curr.quantity > 0) return acc + curr.quantity;
       return acc + Math.round((curr.amount || 0) / 18.3);
     }, 0);
+
+    const looseEggsSold = looseEggRecords.reduce((acc, curr: any) => {
+      return acc + (typeof curr.quantity === 'number' && curr.quantity > 0 ? curr.quantity : 0);
+    }, 0);
+    const looseEggRevenue = looseEggRecords.reduce((acc, curr) => acc + (curr.amount || 0), 0);
 
     const giftedEggs = giftEggRecords.reduce((acc, curr: any) => {
       return acc + (typeof curr.quantity === 'number' && curr.quantity > 0 ? curr.quantity : 0);
     }, 0);
 
-    const totalEggsSoldAndGifted = paidEggsSold + giftedEggs;
-    const eggRevenue = eggRecords.reduce((acc, curr) => acc + (curr.amount || 0), 0);
+    const paidEggsSold = regularEggsSold + looseEggsSold;
+    const totalEggsSoldAndGifted = regularEggsSold + giftedEggs;
+    const regularEggRevenue = regularEggRecords.reduce((acc, curr) => acc + (curr.amount || 0), 0);
+    const eggRevenue = regularEggRevenue + looseEggRevenue;
 
     const otherItemsSold = otherRecords.reduce((acc, curr: any) => {
       if (typeof curr.quantity === 'number' && curr.quantity > 0) return acc + curr.quantity;
@@ -447,16 +460,27 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }, 0);
 
     const otherRevenue = otherRecords.reduce((acc, curr) => acc + (curr.amount || 0), 0);
-    // Average carton price across Total Eggs Sold + Eggs Gifted
     const avgCartonPrice =
-      totalEggsSoldAndGifted > 0 ? Math.round(eggRevenue / (totalEggsSoldAndGifted / 360)) : 0;
+      totalEggsSoldAndGifted > 0
+        ? Math.round(regularEggRevenue / (totalEggsSoldAndGifted / 360))
+        : looseEggsSold > 0
+        ? Math.round(looseEggRevenue / (looseEggsSold / 360))
+        : 0;
+    const avgLooseEggPrice = looseEggsSold > 0 ? Number((looseEggRevenue / looseEggsSold).toFixed(2)) : 0;
 
     return {
       totalEggsSold: totalEggsSoldAndGifted,
       totalEggsSoldAndGifted,
+      regularEggsSold,
+      regularEggCartons: Math.round(regularEggsSold / 360),
+      regularEggCount: regularEggRecords.length,
       paidEggsSold,
-      paidEggCartons: Math.round(paidEggsSold / 360),
-      paidEggCount: paidEggRecords.length,
+      paidEggCartons: Math.round(regularEggsSold / 360),
+      paidEggCount: regularEggRecords.length + looseEggRecords.length,
+      looseEggsSold,
+      looseEggRevenue,
+      looseEggCount: looseEggRecords.length,
+      avgLooseEggPrice,
       giftedEggs,
       giftedCartons: Number((giftedEggs / 360).toFixed(1)),
       giftCount: giftEggRecords.length,
@@ -469,6 +493,20 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       otherCount: otherRecords.length,
     };
   }, [filtered]);
+
+  const remainingBrokenForSelectedFormUnit = useMemo(() => {
+    if (eggProductions.length === 0) return null;
+    const scope = newRecord.flockName || 'all';
+    const grossBroken = eggProductions
+      .filter((e) => matchesUnitScope(e, scope))
+      .reduce((sum, e) => sum + (Number(e.damagedEggs ?? (e as any).brokenEggs) || 0), 0);
+    const looseSold = sumLooseEggsSold(financials, { selectedUnit: scope });
+    return {
+      grossBroken,
+      looseSold,
+      remaining: Math.max(0, grossBroken - looseSold),
+    };
+  }, [eggProductions, financials, newRecord.flockName]);
 
   // Gift records for the active unit and date range (used by the Gifted Eggs Details modal)
   const giftDetailsRecords = useMemo(() => {
@@ -1227,14 +1265,18 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       const revenue = arr.reduce((s, r) => s + r.amount, 0);
       const items = arr.reduce((s, r: any) => s + (r.quantity || 0), 0);
       const eggArr = arr.filter((r) => (r.head || r.category || '').toUpperCase().includes('EGG'));
-      const eggRevenue = eggArr.reduce((s, r) => s + r.amount, 0);
-      const eggItems = eggArr.reduce((s, r: any) => s + (r.quantity || 0), 0);
+      const regularArr = eggArr.filter((r) => !isLooseEggSaleRecord(r));
+      const regularEggRevenue = regularArr.reduce((s, r) => s + r.amount, 0);
+      const eggItems = regularArr.reduce((s, r: any) => s + (r.quantity || 0), 0);
+      const looseEggs = eggArr
+        .filter(isLooseEggSaleRecord)
+        .reduce((s, r: any) => s + (r.quantity || 0), 0);
       const giftedEggs = eggArr
         .filter(isGiftSaleRecord)
         .reduce((s, r: any) => s + (r.quantity || 0), 0);
       const cartons = eggItems > 0 ? eggItems / 360 : 0;
-      const avgCartonPrice = cartons > 0 ? Math.round(eggRevenue / cartons) : 0;
-      return { count, revenue, items, eggItems, giftedEggs, cartons, avgCartonPrice };
+      const avgCartonPrice = cartons > 0 ? Math.round(regularEggRevenue / cartons) : 0;
+      return { count, revenue, items, eggItems, looseEggs, giftedEggs, cartons, avgCartonPrice };
     };
 
     return {
@@ -1277,6 +1319,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setFormError(null);
     const isSaleEntry = newRecord.type === 'Income';
     const isGiftSale = isSaleEntry && saleMode === 'gift';
+    const isLooseSale = isSaleEntry && saleMode === 'loose';
 
     if (!newRecord.date) {
       setFormError('Please select a date.');
@@ -1297,15 +1340,19 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         return;
       }
     } else if (isSaleEntry) {
-      if (!newRecord.head) {
+      if (!isLooseSale && !newRecord.head) {
         setFormError('Please select a sales category.');
         return;
       }
-      if (newRecord.head === 'EGG' && totalFormEggs <= 0) {
-        setFormError('Please enter egg dispatch volume (at least 1 carton, tray, or egg).');
+      if ((newRecord.head === 'EGG' || isLooseSale) && totalFormEggs <= 0) {
+        setFormError(
+          isLooseSale
+            ? 'Please enter loose egg volume (at least 1 carton, tray, or egg).'
+            : 'Please enter egg dispatch volume (at least 1 carton, tray, or egg).'
+        );
         return;
       }
-      if (newRecord.head !== 'EGG' && (!newRecord.otherQty || Number(newRecord.otherQty) <= 0)) {
+      if (!isLooseSale && newRecord.head !== 'EGG' && (!newRecord.otherQty || Number(newRecord.otherQty) <= 0)) {
         setFormError('Please enter a valid quantity greater than 0.');
         return;
       }
@@ -1376,7 +1423,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         : '';
     const matchedBank = bankAccounts.find((b) => String(b.id) === String(effectiveBankId));
 
-    const effectiveHead = isGiftSale ? 'EGG' : newRecord.head;
+    const effectiveHead = isGiftSale || isLooseSale ? 'EGG' : newRecord.head;
     const finalQty = isSaleEntry
       ? effectiveHead === 'EGG'
         ? totalFormEggs
@@ -1401,6 +1448,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       amount: finalAmount,
       totalAmount: finalAmount,
       isGift: isGiftSale,
+      isLooseSale,
       date: newRecord.date || getTodayDateStr(),
       referenceNo: newRecord.referenceNo,
       challanNo: isGiftSale ? 'GIFT' : newRecord.challanNo,
@@ -1412,6 +1460,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         newRecord.description.trim() ||
         (isGiftSale
           ? `Gift Eggs (F.O.C) — ${newRecord.partyName.trim()}`
+          : isLooseSale
+          ? `Loose Eggs Sale — ${newRecord.partyName.trim()}`
           : newRecord.partyName.trim()
           ? `${effectiveHead} Sale — ${newRecord.partyName.trim()}`
           : `${effectiveHead}: Manual entry`),
@@ -1526,7 +1576,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           `#${resolveTrackId(fin)}`,
           fin.date,
           resolveUnit(fin),
-          fin.head || fin.category || 'EGG',
+          isGiftSaleRecord(fin)
+            ? 'GIFT (EGG)'
+            : isLooseEggSaleRecord(fin)
+            ? 'LOOSE (EGG)'
+            : fin.head || fin.category || 'EGG',
           qty.toLocaleString(),
           (qty / 360).toFixed(1),
           ratePerCtn.toLocaleString(),
@@ -1549,7 +1603,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           resolveTrackId(fin),
           fin.date,
           resolveUnit(fin),
-          fin.head || fin.category || 'EGG',
+          isGiftSaleRecord(fin)
+            ? 'GIFT (EGG)'
+            : isLooseEggSaleRecord(fin)
+            ? 'LOOSE (EGG)'
+            : fin.head || fin.category || 'EGG',
           qty,
           Number((qty / 360).toFixed(2)),
           ratePerCtn,
@@ -1833,7 +1891,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
               {selectedType === 'Income'
-                ? `${Math.round(salesStats.all.eggItems / 360).toLocaleString()} ctn${salesStats.all.giftedEggs > 0 ? ` (incl. ${(salesStats.all.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.all.avgCartonPrice.toLocaleString()} / ctn`
+                ? `${Math.round(salesStats.all.eggItems / 360).toLocaleString()} ctn${salesStats.all.looseEggs > 0 ? ` + ${salesStats.all.looseEggs.toLocaleString()} loose` : ''}${salesStats.all.giftedEggs > 0 ? ` (incl. ${(salesStats.all.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.all.avgCartonPrice.toLocaleString()} / ctn`
                 : 'Farm GVF2025 Combined'}
             </div>
           </button>
@@ -1863,7 +1921,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
               {selectedType === 'Income'
-                ? `${Math.round(salesStats.unit1.eggItems / 360).toLocaleString()} ctn${salesStats.unit1.giftedEggs > 0 ? ` (incl. ${(salesStats.unit1.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.unit1.avgCartonPrice.toLocaleString()} / ctn`
+                ? `${Math.round(salesStats.unit1.eggItems / 360).toLocaleString()} ctn${salesStats.unit1.looseEggs > 0 ? ` + ${salesStats.unit1.looseEggs.toLocaleString()} loose` : ''}${salesStats.unit1.giftedEggs > 0 ? ` (incl. ${(salesStats.unit1.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.unit1.avgCartonPrice.toLocaleString()} / ctn`
                 : 'Flock ID 8 (25,000 birds)'}
             </div>
           </button>
@@ -1893,7 +1951,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
               {selectedType === 'Income'
-                ? `${Math.round(salesStats.unit2.eggItems / 360).toLocaleString()} ctn${salesStats.unit2.giftedEggs > 0 ? ` (incl. ${(salesStats.unit2.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.unit2.avgCartonPrice.toLocaleString()} / ctn`
+                ? `${Math.round(salesStats.unit2.eggItems / 360).toLocaleString()} ctn${salesStats.unit2.looseEggs > 0 ? ` + ${salesStats.unit2.looseEggs.toLocaleString()} loose` : ''}${salesStats.unit2.giftedEggs > 0 ? ` (incl. ${(salesStats.unit2.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.unit2.avgCartonPrice.toLocaleString()} / ctn`
                 : 'Flock ID 9 (35,000 birds)'}
             </div>
           </button>
@@ -1923,7 +1981,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
               {selectedType === 'Income'
-                ? `${Math.round(salesStats.unit3.eggItems / 360).toLocaleString()} ctn${salesStats.unit3.giftedEggs > 0 ? ` (incl. ${(salesStats.unit3.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.unit3.avgCartonPrice.toLocaleString()} / ctn`
+                ? `${Math.round(salesStats.unit3.eggItems / 360).toLocaleString()} ctn${salesStats.unit3.looseEggs > 0 ? ` + ${salesStats.unit3.looseEggs.toLocaleString()} loose` : ''}${salesStats.unit3.giftedEggs > 0 ? ` (incl. ${(salesStats.unit3.giftedEggs / 360).toFixed(1)} gift)` : ''} • Avg: Rs. ${salesStats.unit3.avgCartonPrice.toLocaleString()} / ctn`
                 : 'Flock ID 10 (25,500 birds)'}
             </div>
           </button>
@@ -1948,7 +2006,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       <div
         className={`grid gap-3.5 sm:gap-4 ${
           selectedType === 'Income'
-            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
             : selectedType === 'Expense'
             ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
             : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
@@ -1969,16 +2027,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
             <StatCard
               title="Total Cartons Sold"
-              value={eggSalesData.paidEggCartons.toLocaleString()}
+              value={eggSalesData.regularEggCartons.toLocaleString()}
               unit="Cartons"
               icon={Package}
               color="indigo"
               valueColor="text-indigo-700"
               badge={{
-                text: `${eggSalesData.paidEggCount.toLocaleString()} Paid Sales`,
+                text: `${eggSalesData.regularEggCount.toLocaleString()} Regular Sales`,
                 color: 'indigo',
               }}
-              subtext={`${eggSalesData.paidEggsSold.toLocaleString()} sold + ${eggSalesData.giftedEggs.toLocaleString()} gifted (${eggSalesData.totalEggsSoldAndGifted.toLocaleString()} eggs)`}
+              subtext={`${eggSalesData.regularEggsSold.toLocaleString()} regular${eggSalesData.looseEggsSold > 0 ? ` + ${eggSalesData.looseEggsSold.toLocaleString()} loose` : ''} + ${eggSalesData.giftedEggs.toLocaleString()} gifted`}
             />
 
             <StatCard
@@ -1991,7 +2049,25 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 text: `${eggSalesData.eggCartons.toLocaleString()} Cartons (Sold+Gift)`,
                 color: 'blue',
               }}
-              subtext={`Avg Carton Price (Sold + Gifted): Rs. ${eggSalesData.avgCartonPrice.toLocaleString()} / carton`}
+              subtext={`Avg Regular Carton Price: Rs. ${eggSalesData.avgCartonPrice.toLocaleString()} / carton`}
+            />
+
+            <StatCard
+              title="Loose Eggs Sold"
+              value={eggSalesData.looseEggsSold.toLocaleString()}
+              unit="Eggs"
+              icon={Egg}
+              color="amber"
+              valueColor="text-amber-700"
+              badge={{
+                text: `${eggSalesData.looseEggCount.toLocaleString()} Orders • Rs. ${eggSalesData.looseEggRevenue.toLocaleString()}`,
+                color: 'amber',
+              }}
+              subtext={
+                eggSalesData.looseEggsSold > 0
+                  ? `Avg Rs. ${eggSalesData.avgLooseEggPrice}/egg • Deducted from broken eggs`
+                  : 'Low-price loose eggs • Deducts from broken eggs'
+              }
             />
 
             <StatCard
@@ -3031,6 +3107,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <>
                   <option value="all">All Sales Categories</option>
                   <option value="EGG">EGG (All Egg Dispatches)</option>
+                  <option value="LOOSE">LOOSE (Loose / Low-Price Eggs Only)</option>
                   <option value="GIFT">GIFT (F.O.C Gifted Eggs Only)</option>
                   <option value="Manure">Manure (Fertilizer)</option>
                   <option value="Feed BAGS">Feed BAGS (Empty Bags)</option>
@@ -3050,6 +3127,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <option value="all">All Heads & Categories</option>
                   <optgroup label="Sales Categories">
                     <option value="EGG">EGG</option>
+                    <option value="LOOSE">LOOSE (Loose Eggs)</option>
                     <option value="GIFT">GIFT (F.O.C Eggs)</option>
                     <option value="Manure">Manure</option>
                     <option value="Feed BAGS">Feed BAGS</option>
@@ -3159,6 +3237,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
                   if (selectedType === 'Income') {
                     const isGiftRow = isGiftSaleRecord(fin);
+                    const isLooseRow = isLooseEggSaleRecord(fin);
                     return (
                       <tr key={fin.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3 px-3 font-mono font-bold text-slate-900">
@@ -3183,6 +3262,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                               <Gift className="w-3 h-3" />
                               GIFT (EGG)
                             </span>
+                          ) : isLooseRow ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded text-[11px] border border-amber-300/70">
+                              <Egg className="w-3 h-3" />
+                              LOOSE (EGG)
+                            </span>
                           ) : (
                             <span className="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded text-[11px] border border-emerald-200/60">
                               {headName}
@@ -3202,6 +3286,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                         <td className="py-3 px-3 text-right font-mono text-slate-600">
                           {isGiftRow ? (
                             <span className="text-[11px] font-bold text-purple-700">Gift (Rs. 0)</span>
+                          ) : isLooseRow && s.unitPrice !== undefined && s.unitPrice > 0 ? (
+                            <div>
+                              <div className="font-semibold text-amber-800">Rs. {s.unitPrice.toFixed(2)}/egg</div>
+                              <div className="text-[10px] text-slate-400 font-normal">Rs. {Math.round(s.unitPrice * 360).toLocaleString()} / ctn</div>
+                            </div>
                           ) : s.unitPrice !== undefined && s.unitPrice > 0 ? (
                             <div>
                               <div className="font-semibold text-emerald-800">Rs. {Math.round(s.unitPrice * 360).toLocaleString()}</div>
@@ -3211,7 +3300,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                             'Rs. 0'
                           )}
                         </td>
-                        <td className={`py-3 px-3 font-black text-right font-mono ${isGiftRow ? 'text-purple-700' : 'text-emerald-700'}`}>
+                        <td className={`py-3 px-3 font-black text-right font-mono ${isGiftRow ? 'text-purple-700' : isLooseRow ? 'text-amber-700' : 'text-emerald-700'}`}>
                           Rs. {fin.amount.toLocaleString(undefined, { maximumFractionDigits: 1 })}
                         </td>
                         <td
@@ -3634,9 +3723,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </div>
               )}
 
-              {/* Actual Sale vs Gift Sale Toggle */}
+              {/* Actual Sale vs Loose Eggs Sale vs Gift Sale Toggle */}
               {newRecord.type === 'Income' && (
-                <div className="grid grid-cols-2 gap-2.5 p-1.5 bg-slate-100 rounded-2xl border border-slate-200/80">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 bg-slate-100 rounded-2xl border border-slate-200/80">
                   <button
                     type="button"
                     onClick={() => {
@@ -3651,6 +3740,25 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   >
                     <DollarSign className="w-4 h-4" />
                     <span>Actual Sale (Priced)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaleMode('loose');
+                      setFormError(null);
+                      setNewRecord((prev) => ({
+                        ...prev,
+                        head: 'EGG',
+                      }));
+                    }}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      saleMode === 'loose'
+                        ? 'bg-amber-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+                  >
+                    <Egg className="w-4 h-4" />
+                    <span>Loose Eggs Sale</span>
                   </button>
                   <button
                     type="button"
@@ -3678,10 +3786,26 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </div>
               )}
 
+              {newRecord.type === 'Income' && saleMode === 'loose' && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/90 text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Egg className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      Loose Eggs Sale (Low Price) — Sold eggs automatically reduce Rejection / Broken Eggs.
+                    </span>
+                  </div>
+                  {remainingBrokenForSelectedFormUnit && (
+                    <span className="font-mono text-[11px] font-bold px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-900 whitespace-nowrap">
+                      Available Broken ({newRecord.flockName || 'All Units'}): {remainingBrokenForSelectedFormUnit.remaining.toLocaleString()} eggs
+                    </span>
+                  )}
+                </div>
+              )}
+
               {/* Primary Details (No Transaction Type field on Sales form — defaults to Income/Sales) */}
               <div
                 className={`grid grid-cols-1 ${
-                  newRecord.type === 'Income' && saleMode !== 'gift'
+                  newRecord.type === 'Income' && saleMode === 'actual'
                     ? 'sm:grid-cols-3'
                     : selectedType === 'all' && newRecord.type !== 'Income'
                     ? 'sm:grid-cols-3'
@@ -3741,7 +3865,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <option value="Unit 3">Unit 3 (Flock 10)</option>
                 </UISelect>
 
-                {newRecord.type === 'Income' && saleMode !== 'gift' && (
+                {newRecord.type === 'Income' && saleMode === 'actual' && (
                   <UISelect
                     label="Sales Category / Head"
                     required
@@ -3769,12 +3893,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 )}
               </div>
 
-              {/* Dynamic Egg Counter (shown whenever EGG category is selected or Gift Sale mode is active) */}
-              {newRecord.type === 'Income' && (newRecord.head === 'EGG' || saleMode === 'gift') && (
-                <div className={`p-4 sm:p-5 rounded-2xl border shadow-2xs space-y-3 ${saleMode === 'gift' ? 'bg-purple-50/50 border-purple-200/80' : 'bg-sky-50/50 border-sky-200/80'}`}>
+              {/* Dynamic Egg Counter (shown whenever EGG category is selected or Loose/Gift mode is active) */}
+              {newRecord.type === 'Income' && (newRecord.head === 'EGG' || saleMode === 'gift' || saleMode === 'loose') && (
+                <div className={`p-4 sm:p-5 rounded-2xl border shadow-2xs space-y-3 ${saleMode === 'gift' ? 'bg-purple-50/50 border-purple-200/80' : saleMode === 'loose' ? 'bg-amber-50/50 border-amber-200/80' : 'bg-sky-50/50 border-sky-200/80'}`}>
                   <div className="flex items-center justify-between">
-                    <span className={`text-[11px] font-black uppercase tracking-wider ${saleMode === 'gift' ? 'text-purple-900' : 'text-sky-900'}`}>
-                      {saleMode === 'gift' ? 'Gifted Eggs Dispatch (Zero Price / F.O.C)' : 'Egg Dispatch Counter'}
+                    <span className={`text-[11px] font-black uppercase tracking-wider ${saleMode === 'gift' ? 'text-purple-900' : saleMode === 'loose' ? 'text-amber-900' : 'text-sky-900'}`}>
+                      {saleMode === 'gift'
+                        ? 'Gifted Eggs Dispatch (Zero Price / F.O.C)'
+                        : saleMode === 'loose'
+                        ? 'Loose / Broken Eggs Dispatch Counter'
+                        : 'Egg Dispatch Counter'}
                     </span>
                     <span className="text-[11px] font-semibold text-sky-700">
                       1 Carton = 360 Eggs • 1 Tray = 30 Eggs
@@ -4055,7 +4183,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
                   <div>
                     <UIInput
-                      label={newRecord.head === 'EGG' ? 'Price / Egg (PKR)' : 'Unit Price (PKR)'}
+                      label={
+                        saleMode === 'loose'
+                          ? 'Loose Price / Egg (PKR — Low Rate)'
+                          : newRecord.head === 'EGG'
+                          ? 'Price / Egg (PKR)'
+                          : 'Unit Price (PKR)'
+                      }
                       type="number"
                       step="0.01"
                       min="0"
@@ -4079,7 +4213,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                           raw === '' ? '' : Math.max(0, Number(raw) || 0);
                         const priceNum = Number(priceVal) || 0;
                         const qty =
-                          newRecord.head === 'EGG'
+                          newRecord.head === 'EGG' || saleMode === 'loose'
                             ? totalFormEggs
                             : Number(newRecord.otherQty) || 0;
                         const nextAmt = Math.round(qty * priceNum);
@@ -4102,8 +4236,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                         });
                       }}
                     />
-                    {newRecord.head === 'EGG' && (
-                      <span className="text-[10px] text-emerald-700 font-semibold mt-1 block font-mono">
+                    {(newRecord.head === 'EGG' || saleMode === 'loose') && (
+                      <span className={`text-[10px] font-semibold mt-1 block font-mono ${saleMode === 'loose' ? 'text-amber-700' : 'text-emerald-700'}`}>
                         = Rs. {Math.round((Number(newRecord.unitPrice) || 0) * 360).toLocaleString()} / carton
                       </span>
                     )}
@@ -4113,7 +4247,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     <UIInput
                       label="Total Sale Amount (PKR)"
                       type="number"
-                      min="1"
+                      step="0.01"
+                      min="0.01"
                       required
                       value={newRecord.amount}
                       onFocus={() => {
@@ -4501,6 +4636,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     ? 'Saving...'
                     : newRecord.type === 'Income' && saleMode === 'gift'
                     ? 'Save Gift Egg Record'
+                    : newRecord.type === 'Income' && saleMode === 'loose'
+                    ? 'Save Loose Eggs Sale'
                     : newRecord.type === 'Income'
                     ? 'Save Sale Record'
                     : 'Save Expense Voucher'}
@@ -4622,6 +4759,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             viewingTx.type === 'Income'
               ? isGiftSaleRecord(viewingTx)
                 ? 'Gift Egg Dispatch (F.O.C)'
+                : isLooseEggSaleRecord(viewingTx)
+                ? 'Loose Eggs Sale'
                 : 'Commercial Sale'
               : 'Expense Voucher'
           } #${viewingTx.trackingId || viewingTx.id}`}
@@ -4630,11 +4769,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             text:
               viewingTx.type === 'Income' && isGiftSaleRecord(viewingTx)
                 ? 'Gift Sale (F.O.C) — EGG'
+                : viewingTx.type === 'Income' && isLooseEggSaleRecord(viewingTx)
+                ? 'Loose Eggs Sale — EGG'
                 : `${viewingTx.type === 'Income' ? 'Sale' : 'Expense'} — ${viewingTx.head || viewingTx.category}`,
             color:
               viewingTx.type === 'Income'
                 ? isGiftSaleRecord(viewingTx)
                   ? 'indigo'
+                  : isLooseEggSaleRecord(viewingTx)
+                  ? 'amber'
                   : 'emerald'
                 : 'rose',
           }}
@@ -4685,7 +4828,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                         viewingTx.flockName ||
                         (viewingTx.flockId === 9 ? 'Unit 2' : viewingTx.flockId === 10 ? 'Unit 3' : 'Unit 1'),
                     },
-                    { label: 'Category / Head', value: viewingTx.head || viewingTx.category || 'EGG' },
+                    {
+                      label: 'Category / Head',
+                      value: isLooseEggSaleRecord(viewingTx)
+                        ? 'LOOSE (EGG) — Deducted from Broken Eggs'
+                        : viewingTx.head || viewingTx.category || 'EGG',
+                    },
                     { label: 'Party / Buyer', value: (viewingTx as any).partyName || 'Market' },
                     {
                       label: 'Vehicle / Challan #',
@@ -5170,7 +5318,15 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const [date, setDate] = useState(record.date ? record.date.split('T')[0] : '');
   const [flockId, setFlockId] = useState<string>(String(record.flockId || '8'));
   const [head, setHead] = useState<string>(record.head || record.category || (isSale ? 'EGG' : 'FEED'));
-  const [isGift, setIsGift] = useState<boolean>(isSale && isGiftSaleRecord(record));
+  const [saleMode, setSaleMode] = useState<'actual' | 'loose' | 'gift'>(
+    isSale && isGiftSaleRecord(record)
+      ? 'gift'
+      : isSale && isLooseEggSaleRecord(record)
+      ? 'loose'
+      : 'actual'
+  );
+  const isGift = isSale && saleMode === 'gift';
+  const isLooseSale = isSale && saleMode === 'loose';
   const [challanNo, setChallanNo] = useState<string>(record.challanNo || '');
   const [notes, setNotes] = useState<string>(record.notes || record.description || '');
   const [amount, setAmount] = useState<number>(record.amount || 0);
@@ -5216,7 +5372,7 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       setFormError('Please select a date.');
       return;
     }
-    if (!isGift && !head.trim()) {
+    if (!isGift && !isLooseSale && !head.trim()) {
       setFormError('Please enter or select a category / head.');
       return;
     }
@@ -5240,7 +5396,7 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       }
     }
     const matchedBank = bankAccounts.find((b) => String(b.id) === String(bankId));
-    const effectiveHead = isGift ? 'EGG' : head.trim();
+    const effectiveHead = isGift || isLooseSale ? 'EGG' : head.trim();
     const updated: any = {
       ...record,
       date,
@@ -5249,6 +5405,7 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       head: effectiveHead,
       category: effectiveHead,
       isGift: isSale ? isGift : false,
+      isLooseSale: isSale ? isLooseSale : false,
       challanNo: isGift ? challanNo.trim() || 'GIFT' : challanNo.trim() || undefined,
       notes: notes.trim() || '',
       description: notes.trim() || record.description || effectiveHead,
@@ -5371,32 +5528,58 @@ const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           </div>
 
           {isSale && (
-            <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="flex items-center gap-2">
-                <Gift className={`w-4 h-4 ${isGift ? 'text-purple-600' : 'text-slate-400'}`} />
-                <span className="font-bold text-slate-800">Gift Egg Dispatch (Zero Price / F.O.C)</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !isGift;
-                  setIsGift(next);
-                  if (next) {
+            <div className="space-y-2">
+              <label className="block font-bold text-slate-700">Egg / Sale Mode</label>
+              <div className="grid grid-cols-3 gap-2 p-1 rounded-xl bg-slate-100 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setSaleMode('actual')}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    saleMode === 'actual'
+                      ? 'bg-emerald-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-white/70'
+                  }`}
+                >
+                  Actual Sale
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaleMode('loose');
+                    setHead('EGG');
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    saleMode === 'loose'
+                      ? 'bg-amber-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-white/70'
+                  }`}
+                >
+                  Loose Eggs Sale
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaleMode('gift');
                     setHead('EGG');
                     setUnitPrice(0);
                     setAmount(0);
                     setOnlinePayment(0);
                     setCashPayment(0);
-                  }
-                }}
-                className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                  isGift
-                    ? 'bg-purple-600 text-white'
-                    : 'bg-white border border-slate-300 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {isGift ? 'Gift Mode Active' : 'Switch to Gift'}
-              </button>
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    saleMode === 'gift'
+                      ? 'bg-purple-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-white/70'
+                  }`}
+                >
+                  Gift (F.O.C)
+                </button>
+              </div>
+              {isLooseSale && (
+                <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  Loose Eggs Sale — Quantity reduces Rejection / Broken Eggs.
+                </p>
+              )}
             </div>
           )}
 

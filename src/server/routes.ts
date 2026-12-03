@@ -27,6 +27,7 @@ import {
   upsertExpense,
   deleteExpense,
   fetchAllSales,
+  fetchLooseEggSaleQuantities,
   upsertSale,
   deleteSale,
   fetchAllStocks,
@@ -1255,6 +1256,14 @@ apiRouter.get(
   })
 );
 
+apiRouter.get(
+  '/sales/loose-quantities',
+  asyncHandler(async (_req, res) => {
+    const items = await fetchLooseEggSaleQuantities();
+    res.json({ message: 'success', data: { items } });
+  })
+);
+
 apiRouter.post(
   ['/sale', '/sales'],
   asyncHandler(async (req, res) => {
@@ -1266,6 +1275,7 @@ apiRouter.post(
     const isGift =
       Boolean(rawBody.isGift) ||
       String(rawBody.paymentMethod || '').toLowerCase() === 'gift';
+    const isLooseSale = !isGift && Boolean(rawBody.isLooseSale);
     const itemsSold = Number(rawBody.itemsSold ?? rawBody.quantity ?? 0);
     const amt = Number(rawBody.totalAmount ?? rawBody.amount ?? 0);
 
@@ -1276,6 +1286,13 @@ apiRouter.post(
       if (!String(rawBody.partyName || '').trim()) {
         return res.status(400).json({ message: 'Person / recipient name is required for gift eggs.' });
       }
+    } else if (isLooseSale) {
+      if (!Number.isFinite(itemsSold) || itemsSold <= 0) {
+        return res.status(400).json({ message: 'Please enter loose egg quantity greater than 0.' });
+      }
+      if (!Number.isFinite(amt) || amt <= 0) {
+        return res.status(400).json({ message: 'Total sale amount must be greater than 0.' });
+      }
     } else if (!Number.isFinite(amt) || amt <= 0) {
       return res.status(400).json({ message: 'Total sale amount must be greater than 0.' });
     }
@@ -1284,6 +1301,7 @@ apiRouter.post(
       ? {
           ...rawBody,
           isGift: true,
+          isLooseSale: false,
           head: 'EGG',
           amount: 0,
           totalAmount: 0,
@@ -1295,7 +1313,18 @@ apiRouter.post(
           challanNo: rawBody.challanNo || rawBody.referenceNo || 'GIFT',
           vehicleNumber: rawBody.vehicleNumber || 'Gift / F.O.C',
         }
-      : rawBody;
+      : isLooseSale
+      ? {
+          ...rawBody,
+          isGift: false,
+          isLooseSale: true,
+          head: 'EGG',
+        }
+      : {
+          ...rawBody,
+          isGift: false,
+          isLooseSale: false,
+        };
 
     // Non-Super-Admin accounts can strictly create new sale vouchers only (no overwriting existing IDs)
     const payload = perms.canEdit
@@ -1314,6 +1343,7 @@ apiRouter.put(
     const isGift =
       Boolean(rawBody.isGift) ||
       String(rawBody.paymentMethod || '').toLowerCase() === 'gift';
+    const isLooseSale = !isGift && Boolean(rawBody.isLooseSale);
     const itemsSold = Number(rawBody.itemsSold ?? rawBody.quantity ?? 0);
     const amt = Number(rawBody.totalAmount ?? rawBody.amount ?? 0);
 
@@ -1324,6 +1354,13 @@ apiRouter.put(
       if (!String(rawBody.partyName || '').trim()) {
         return res.status(400).json({ message: 'Person / recipient name is required for gift eggs.' });
       }
+    } else if (isLooseSale) {
+      if (!Number.isFinite(itemsSold) || itemsSold <= 0) {
+        return res.status(400).json({ message: 'Please enter loose egg quantity greater than 0.' });
+      }
+      if (!Number.isFinite(amt) || amt <= 0) {
+        return res.status(400).json({ message: 'Total sale amount must be greater than 0.' });
+      }
     } else if (!Number.isFinite(amt) || amt <= 0) {
       return res.status(400).json({ message: 'Total sale amount must be greater than 0.' });
     }
@@ -1332,6 +1369,7 @@ apiRouter.put(
       ? {
           ...rawBody,
           isGift: true,
+          isLooseSale: false,
           head: 'EGG',
           amount: 0,
           totalAmount: 0,
@@ -1343,7 +1381,18 @@ apiRouter.put(
           challanNo: rawBody.challanNo || rawBody.referenceNo || 'GIFT',
           vehicleNumber: rawBody.vehicleNumber || 'Gift / F.O.C',
         }
-      : rawBody;
+      : isLooseSale
+      ? {
+          ...rawBody,
+          isGift: false,
+          isLooseSale: true,
+          head: 'EGG',
+        }
+      : {
+          ...rawBody,
+          isGift: false,
+          isLooseSale: false,
+        };
 
     const saved = await upsertSale(normalizedBody, req.params.id);
     res.json({ message: 'success', data: saved });

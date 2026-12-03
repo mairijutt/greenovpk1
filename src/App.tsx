@@ -21,6 +21,7 @@ import { RecordModal } from './components/RecordModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { apiFetch } from './services/api';
 import { getRolePermissions } from './utils/permissions';
+import { isLooseEggSaleRecord, LooseEggSaleLike } from './utils/eggSales';
 
 import {
   initialFarms,
@@ -357,6 +358,7 @@ export default function App() {
     }
     return [...liveSalesRecords, ...liveExpenseRecords];
   });
+  const [nonFinancialLooseSales, setNonFinancialLooseSales] = useState<LooseEggSaleLike[]>([]);
   const [workers, setWorkers] = useState<Worker[]>(() => {
     if (!initialCanViewFinancials) return [];
     const saved = localStorage.getItem('greenova_staff_v2');
@@ -615,6 +617,7 @@ export default function App() {
         feedLedgerRes,
         partnersRes,
         partnerLedgerRes,
+        looseQtyRes,
       ] = await Promise.allSettled([
         apiFetch('/api/flocks'),
         activePerms.canViewFarms ? apiFetch('/api/farms') : rejected,
@@ -636,6 +639,7 @@ export default function App() {
         activePerms.canViewLedger ? apiFetch('/api/feed-ledger') : rejected,
         activePerms.canViewLedger ? apiFetch('/api/partners') : rejected,
         activePerms.canViewLedger ? apiFetch('/api/partner-ledger') : rejected,
+        !activePerms.canViewFinancials ? apiFetch('/api/sales/loose-quantities') : rejected,
       ]);
 
       if (!active) return;
@@ -826,6 +830,7 @@ export default function App() {
           const qty = Number(s.itemsSold ?? s.quantity ?? 0);
           const headVal = s.head || 'EGG';
           const isGift = Boolean(s.isGift) || (headVal === 'EGG' && amt === 0 && qty > 0);
+          const isLooseSale = !isGift && Boolean(s.isLooseSale);
           const cashAmt = isGift ? 0 : Number(s.cashPayment || 0);
           const onlineAmt = isGift ? 0 : Number(s.onlinePayment || 0);
           return {
@@ -837,6 +842,7 @@ export default function App() {
             amount: amt,
             totalAmount: amt,
             isGift,
+            isLooseSale,
             date: dateStr,
             rawDate: dateStr,
             referenceNo: s.challanNo ? `CH-${s.challanNo}` : `INV-${s.id}`,
@@ -994,6 +1000,9 @@ export default function App() {
       }
       if (partnerLedgerRes.status === 'fulfilled' && Array.isArray(partnerLedgerRes.value?.data?.items)) {
         setPartnerLedger(partnerLedgerRes.value.data.items);
+      }
+      if (looseQtyRes.status === 'fulfilled' && Array.isArray(looseQtyRes.value?.data?.items)) {
+        setNonFinancialLooseSales(looseQtyRes.value.data.items);
       }
     };
 
@@ -1770,6 +1779,7 @@ export default function App() {
           rate: record.isGift ? 0 : (record.unitPrice ?? 17.5),
           unitPrice: record.isGift ? 0 : (record.unitPrice ?? 17.5),
           isGift: Boolean(record.isGift),
+          isLooseSale: Boolean(!record.isGift && record.isLooseSale),
           partyName: record.partyName || '',
           vehicleNumber: record.vehicleNumber || (record.isGift ? 'Gift / F.O.C' : 'Direct'),
           cartons: record.cartons,
@@ -1806,11 +1816,30 @@ export default function App() {
           } catch {}
           return nextFinancials;
         });
+      } else if (!isExp && record.isLooseSale && !record.isGift) {
+        setNonFinancialLooseSales((prev) => [
+          {
+            id: savedRecord.id,
+            date: savedRecord.date,
+            saleDate: savedRecord.date,
+            flockId: numFid,
+            flockName: savedRecord.flockName,
+            head: 'EGG',
+            quantity: Number(savedRecord.quantity || 0),
+            itemsSold: Number(savedRecord.quantity || 0),
+            isLooseSale: true,
+            isGift: false,
+            type: 'Income',
+          },
+          ...prev,
+        ]);
       }
 
       triggerSavedRefresh(
         !isExp && record.isGift
           ? `Gift egg record (${Number(record.quantity || 0).toLocaleString()} eggs to ${record.partyName || 'Recipient'}) saved.`
+          : !isExp && record.isLooseSale
+          ? `Loose eggs sale (${Number(record.quantity || 0).toLocaleString()} eggs — reduced from broken eggs) saved.`
           : `${isExp ? 'Expense record' : 'Sale record'} (Rs. ${Number(record.amount).toLocaleString()}) saved.`
       );
     } catch (err) {
@@ -2651,6 +2680,7 @@ export default function App() {
               mortalityLogs={mortalityLogs}
               consumptionLogs={consumptionLogs}
               financials={perms.canViewFinancials ? financials : []}
+              looseEggSales={perms.canViewFinancials ? financials.filter(isLooseEggSaleRecord) : nonFinancialLooseSales}
               inventory={inventory}
               bankAccounts={perms.canViewFinancials || perms.canAddTransactions ? bankAccounts : []}
               onAddTransaction={perms.canViewFinancials || perms.canAddTransactions ? handleAddTransaction : undefined}
@@ -2682,6 +2712,7 @@ export default function App() {
             <EggProductionView
               eggProductions={eggProductions}
               flocks={flocks}
+              looseEggSales={perms.canViewFinancials ? financials.filter(isLooseEggSaleRecord) : nonFinancialLooseSales}
               onOpenRecordModal={() => setRecordModalType('egg')}
               onEditEgg={perms.canEdit ? handleEditEgg : undefined}
               onDeleteEgg={perms.canDelete ? handleDeleteEgg : undefined}
@@ -2724,6 +2755,7 @@ export default function App() {
             <FinanceView
               financials={financials}
               flocks={flocks}
+              eggProductions={eggProductions}
               onAddTransaction={handleAddTransaction}
               onEditTransaction={perms.canEdit ? handleEditTransaction : undefined}
               onDeleteTransaction={perms.canDelete ? handleDeleteTransaction : undefined}
@@ -2824,6 +2856,7 @@ export default function App() {
               mortalityLogs={mortalityLogs}
               consumptionLogs={consumptionLogs}
               financials={financials}
+              looseEggSales={perms.canViewFinancials ? financials.filter(isLooseEggSaleRecord) : nonFinancialLooseSales}
               inventory={inventory}
               bankAccounts={bankAccounts}
               onAddBank={handleAddBank}

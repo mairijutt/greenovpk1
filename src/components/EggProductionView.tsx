@@ -31,6 +31,7 @@ import {
 import { EggProduction, Flock, Farm } from '../types/farm';
 import { getInitialUrlFilters } from '../utils/urlFilters';
 import { downloadRecordsCSV, downloadRecordsPDF } from '../utils/exportRecords';
+import { LooseEggSaleLike, sumLooseEggsSold, matchesUnitScope } from '../utils/eggSales';
 import {
   StatCard,
   PageHeader,
@@ -46,6 +47,7 @@ import {
 interface EggProductionViewProps {
   eggProductions: EggProduction[];
   flocks: Flock[];
+  looseEggSales?: LooseEggSaleLike[];
   onOpenRecordModal: (type: 'egg') => void;
   onEditEgg?: (updated: EggProduction) => Promise<void> | void;
   onDeleteEgg?: (id: string) => Promise<void> | void;
@@ -62,6 +64,7 @@ type ChartTimeRange = '7d' | '14d' | '30d' | 'all';
 export const EggProductionView: React.FC<EggProductionViewProps> = ({
   eggProductions,
   flocks,
+  looseEggSales = [],
   onOpenRecordModal,
   onEditEgg,
   onDeleteEgg,
@@ -249,7 +252,30 @@ export const EggProductionView: React.FC<EggProductionViewProps> = ({
   // Aggregate stats across the full filtered set
   const totalEggs = filtered.reduce((acc, curr) => acc + curr.totalEggs, 0);
   const totalTrays = filtered.reduce((acc, curr) => acc + curr.cleanTrays, 0);
-  const totalDamaged = filtered.reduce((acc, curr) => acc + curr.damagedEggs, 0);
+  const grossTotalDamaged = filtered.reduce((acc, curr) => acc + curr.damagedEggs, 0);
+  const looseSoldPeriod = useMemo(() => {
+    if (looseEggSales.length === 0) return 0;
+    if (isFirstFarm) {
+      return sumLooseEggsSold(looseEggSales, {
+        selectedUnit: selectedFlock,
+        fromDate,
+        toDate,
+      });
+    }
+    const farmFlockIds = new Set(availableFlocks.map((f) => String(f.id).toLowerCase()));
+    const farmFlockNames = new Set(availableFlocks.map((f) => f.name.toLowerCase()));
+    const matchingLoose = looseEggSales.filter((s) => {
+      const fid = String(s.flockId ?? '').toLowerCase();
+      const fname = String(s.flockName || s.flock || '').toLowerCase();
+      return farmFlockIds.has(fid) || Array.from(farmFlockNames).some((n) => fname.includes(n));
+    });
+    return sumLooseEggsSold(matchingLoose, {
+      selectedUnit: selectedFlock,
+      fromDate,
+      toDate,
+    });
+  }, [looseEggSales, isFirstFarm, selectedFlock, fromDate, toDate, availableFlocks]);
+  const totalDamaged = Math.max(0, grossTotalDamaged - looseSoldPeriod);
   const avgLayingRate =
     filtered.length > 0
       ? (filtered.reduce((acc, curr) => acc + curr.layingRatePercent, 0) / filtered.length).toFixed(1)
@@ -289,7 +315,7 @@ export const EggProductionView: React.FC<EggProductionViewProps> = ({
     return pages;
   }, [totalPages, validCurrentPage]);
 
-  // Unit-wise egg production stats across authentic loaded records
+  // Unit-wise egg production stats across authentic loaded records (net broken after loose egg sales)
   const unitEggStats = useMemo(() => {
     if (isFirstFarm) {
       const u1 = eggProductions.filter((e) => e.flockId === '8' || e.flockName === 'Unit 1');
@@ -299,22 +325,38 @@ export const EggProductionView: React.FC<EggProductionViewProps> = ({
       return {
         all: {
           eggs: eggProductions.reduce((s, r) => s + r.totalEggs, 0),
-          broken: eggProductions.reduce((s, r) => s + r.damagedEggs, 0),
+          broken: Math.max(
+            0,
+            eggProductions.reduce((s, r) => s + r.damagedEggs, 0) -
+              sumLooseEggsSold(looseEggSales, { selectedUnit: 'all' })
+          ),
           count: eggProductions.length,
         },
         unit1: {
           eggs: u1.reduce((s, r) => s + r.totalEggs, 0),
-          broken: u1.reduce((s, r) => s + r.damagedEggs, 0),
+          broken: Math.max(
+            0,
+            u1.reduce((s, r) => s + r.damagedEggs, 0) -
+              sumLooseEggsSold(looseEggSales, { selectedUnit: 'Unit 1' })
+          ),
           count: u1.length,
         },
         unit2: {
           eggs: u2.reduce((s, r) => s + r.totalEggs, 0),
-          broken: u2.reduce((s, r) => s + r.damagedEggs, 0),
+          broken: Math.max(
+            0,
+            u2.reduce((s, r) => s + r.damagedEggs, 0) -
+              sumLooseEggsSold(looseEggSales, { selectedUnit: 'Unit 2' })
+          ),
           count: u2.length,
         },
         unit3: {
           eggs: u3.reduce((s, r) => s + r.totalEggs, 0),
-          broken: u3.reduce((s, r) => s + r.damagedEggs, 0),
+          broken: Math.max(
+            0,
+            u3.reduce((s, r) => s + r.damagedEggs, 0) -
+              sumLooseEggsSold(looseEggSales, { selectedUnit: 'Unit 3' })
+          ),
           count: u3.length,
         },
       };
@@ -323,14 +365,14 @@ export const EggProductionView: React.FC<EggProductionViewProps> = ({
     return {
       all: {
         eggs: filtered.reduce((s, r) => s + r.totalEggs, 0),
-        broken: filtered.reduce((s, r) => s + r.damagedEggs, 0),
+        broken: totalDamaged,
         count: filtered.length,
       },
       unit1: { eggs: 0, broken: 0, count: 0 },
       unit2: { eggs: 0, broken: 0, count: 0 },
       unit3: { eggs: 0, broken: 0, count: 0 },
     };
-  }, [eggProductions, filtered, isFirstFarm]);
+  }, [eggProductions, filtered, isFirstFarm, looseEggSales, totalDamaged]);
 
   // --- INTERACTIVE CHART DATA PROCESSING ---
   // Group records by calendar date for continuous day-by-day telemetry
@@ -755,7 +797,14 @@ export const EggProductionView: React.FC<EggProductionViewProps> = ({
                 (e) => String(e.flockId) === String(flock.id) || e.flockName.toLowerCase() === flock.name.toLowerCase()
               );
               const fEggs = flockLogs.reduce((s, r) => s + r.totalEggs, 0);
-              const fBroken = flockLogs.reduce((s, r) => s + r.damagedEggs, 0);
+              const fGrossBroken = flockLogs.reduce((s, r) => s + r.damagedEggs, 0);
+              const fLooseSold = sumLooseEggsSold(
+                looseEggSales.filter(
+                  (s) => matchesUnitScope(s, flock.id) || matchesUnitScope(s, flock.name)
+                ),
+                { fromDate, toDate }
+              );
+              const fBroken = Math.max(0, fGrossBroken - fLooseSold);
               const isSelected = selectedFlock === flock.id || selectedFlock === flock.name;
 
               return (
@@ -850,7 +899,11 @@ export const EggProductionView: React.FC<EggProductionViewProps> = ({
             text: `${((totalDamaged / (totalEggs || 1)) * 100).toFixed(2)}%`,
             color: 'rose',
           }}
-          subtext={`${((totalDamaged / (totalEggs || 1)) * 100).toFixed(2)}% rejection rate`}
+          subtext={
+            looseSoldPeriod > 0
+              ? `${grossTotalDamaged.toLocaleString()} gross − ${looseSoldPeriod.toLocaleString()} loose sold (${((totalDamaged / (totalEggs || 1)) * 100).toFixed(2)}%)`
+              : `${((totalDamaged / (totalEggs || 1)) * 100).toFixed(2)}% rejection rate`
+          }
         />
 
         <StatCard

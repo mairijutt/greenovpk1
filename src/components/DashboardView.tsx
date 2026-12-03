@@ -44,6 +44,12 @@ import {
 import { DateRangePickerBar, DatePreset } from './ui';
 import { getInitialUrlFilters } from '../utils/urlFilters.ts';
 import {
+  LooseEggSaleLike,
+  isLooseEggSaleRecord,
+  isGiftSaleRecord,
+  sumLooseEggsSold,
+} from '../utils/eggSales.ts';
+import {
   DashboardTransactionModal,
   DashboardStockModal,
   DashboardPowerModal,
@@ -78,6 +84,7 @@ interface DashboardViewProps {
   mortalityLogs: MortalityLog[];
   consumptionLogs: FeedConsumption[];
   financials: FinancialRecord[];
+  looseEggSales?: LooseEggSaleLike[];
   inventory?: InventoryItem[];
   bankAccounts?: BankAccount[];
   onAddTransaction?: (record: FinancialRecord) => Promise<void> | void;
@@ -98,6 +105,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   mortalityLogs,
   consumptionLogs,
   financials,
+  looseEggSales = [],
   inventory = [],
   bankAccounts = [],
   onAddTransaction,
@@ -110,6 +118,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   canAddTransactions,
   canViewReports = true,
 }) => {
+  const effectiveLooseSales = useMemo(
+    () => (looseEggSales.length > 0 ? looseEggSales : financials.filter(isLooseEggSaleRecord)),
+    [looseEggSales, financials]
+  );
   const canCreateSaleOrExpense = canAddTransactions ?? canViewFinancials;
   // Dynamic current operational date (e.g., 2026-11-12)
   const getTodayDateStr = () => {
@@ -339,7 +351,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const totalEggs = activeEggLogs.reduce((sum, e) => sum + (e.totalEggs || 0), 0);
     const morningEggs = activeEggLogs.reduce((sum, e) => sum + (e.morningEggs || 0), 0);
     const eveningEggs = activeEggLogs.reduce((sum, e) => sum + (e.eveningEggs || 0), 0);
-    const brokenEggs = activeEggLogs.reduce((sum, e: any) => sum + (e.damagedEggs || e.brokenEggs || 0), 0);
+    const grossBrokenEggs = activeEggLogs.reduce((sum, e: any) => sum + (e.damagedEggs || e.brokenEggs || 0), 0);
+    const looseEggsSold = sumLooseEggsSold(effectiveLooseSales, {
+      selectedUnit: selectedFlock,
+      fromDate,
+      toDate,
+    });
+    const brokenEggs = Math.max(0, grossBrokenEggs - looseEggsSold);
     const cleanTrays = activeEggLogs.reduce(
       (sum, e) => sum + (e.cleanTrays || Math.floor((e.totalEggs - (e.damagedEggs || 0)) / 30)),
       0
@@ -348,8 +366,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       activeEggLogs.length > 0
         ? (activeEggLogs.reduce((sum, e) => sum + (e.layingRatePercent || 0), 0) / activeEggLogs.length).toFixed(1)
         : (liveBirdsCount > 0 ? ((totalEggs / liveBirdsCount) * 100).toFixed(1) : '0.0');
-    return { totalEggs, morningEggs, eveningEggs, brokenEggs, cleanTrays, avgLaying, count: activeEggLogs.length };
-  }, [activeEggLogs, liveBirdsCount]);
+    return { totalEggs, morningEggs, eveningEggs, brokenEggs, grossBrokenEggs, looseEggsSold, cleanTrays, avgLaying, count: activeEggLogs.length };
+  }, [activeEggLogs, liveBirdsCount, effectiveLooseSales, selectedFlock, fromDate, toDate]);
 
   // 2. Financial Metrics - Dynamically sums all recorded sales and expenses (matches Sales & Expenses ledgers)
   const dynamicFinance = useMemo(() => {
@@ -569,7 +587,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         (sum, e) => sum + (e.cleanTrays || Math.floor((e.totalEggs - (e.damagedEggs || 0)) / 30)),
         0
       );
-      const broken = unitEggLogs.reduce((sum, e: any) => sum + (e.damagedEggs || e.brokenEggs || 0), 0);
+      const grossBroken = unitEggLogs.reduce((sum, e: any) => sum + (e.damagedEggs || e.brokenEggs || 0), 0);
+      const unitLooseSold = sumLooseEggsSold(effectiveLooseSales, {
+        selectedUnit: u.unit,
+        fromDate,
+        toDate,
+      });
+      const broken = Math.max(0, grossBroken - unitLooseSold);
       const avgLay =
         unitEggLogs.length > 0
           ? Number((unitEggLogs.reduce((sum, e) => sum + (e.layingRatePercent || 0), 0) / unitEggLogs.length).toFixed(1))
@@ -642,14 +666,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const finalDisplayEggs = unitEggLogs.length > 0 ? eggs : (preset === 'all' && !fromDate && !toDate ? u.allTimeEggs : 0);
       const displayCartons = Number((finalDisplayEggs / 360).toFixed(1));
 
-      // Calculate unit's egg sales specifically for accurate carton pricing
+      // Calculate unit's egg sales specifically for accurate carton pricing (exclude low-rate loose & gift sales from commercial rate)
       const unitEggSales = unitSales.filter((s: any) => {
         const h = (s.head || s.category || '').toUpperCase();
         return h.includes('EGG');
       });
-      const eggRevenue = unitEggSales.reduce((sum, s) => sum + (s.amount || 0), 0) || revenue;
+      const regularUnitEggSales = unitEggSales.filter(
+        (s: any) => !isLooseEggSaleRecord(s) && !isGiftSaleRecord(s)
+      );
+      const regularEggRevenue = regularUnitEggSales.reduce((sum, s) => sum + (s.amount || 0), 0);
+      const regularEggsSoldQty = regularUnitEggSales.reduce((sum, s: any) => sum + (s.quantity || 0), 0);
+      const eggRevenue = regularEggRevenue > 0 ? regularEggRevenue : (unitEggSales.reduce((sum, s) => sum + (s.amount || 0), 0) || revenue);
       const eggsSoldQty = unitEggSales.reduce((sum, s: any) => sum + (s.quantity || 0), 0);
-      const cartonsSold = eggsSoldQty > 0 ? eggsSoldQty / 360 : (finalDisplayEggs / 360);
+      const cartonsSold = regularEggsSoldQty > 0 ? regularEggsSoldQty / 360 : (eggsSoldQty > 0 ? eggsSoldQty / 360 : finalDisplayEggs / 360);
 
       const allTimePrice = u.unit === 'Unit 1' ? 5900 : u.unit === 'Unit 2' ? 6780 : 5753;
       const avgCartonPrice = !canViewFinancials
@@ -702,7 +731,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         shedIsProfit,
       };
     });
-  }, [canViewFinancials, eggProductions, financials, mortalityLogs, flocks, preset, fromDate, toDate]);
+  }, [canViewFinancials, eggProductions, financials, effectiveLooseSales, mortalityLogs, flocks, preset, fromDate, toDate]);
 
   // Unit Operating Cost = Total Farm Operating Expenses minus Bird Cost (FEED consumed, CHICKEN, MEDICINE, UTILITIES, SALARIES_PAYMENTS, POL, VACCINE, MESS, RENT)
   const unitOperatingEconomics = useMemo(() => {
@@ -1951,7 +1980,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {dynamicEggs.avgLaying}%
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
-              {dynamicEggs.brokenEggs} cracked eggs ({((dynamicEggs.brokenEggs / (dynamicEggs.totalEggs || 1)) * 100).toFixed(2)}%)
+              {dynamicEggs.brokenEggs.toLocaleString()} cracked eggs ({((dynamicEggs.brokenEggs / (dynamicEggs.totalEggs || 1)) * 100).toFixed(2)}%)
+              {dynamicEggs.looseEggsSold > 0 && ` • ${dynamicEggs.looseEggsSold.toLocaleString()} loose sold`}
             </div>
           </a>
         </div>

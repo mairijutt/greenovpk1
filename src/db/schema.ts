@@ -79,6 +79,8 @@ export const sales = pgTable('Sale', {
   vehicleNumber: text('vehicleNumber').notNull(),
   weight: integer('weight'),
   challanNo: text('challanNo').default('0').notNull(),
+  isGift: boolean('isGift').default(false).notNull(),
+  isLooseSale: boolean('isLooseSale').default(false).notNull(),
 });
 
 // 6. Stock Table

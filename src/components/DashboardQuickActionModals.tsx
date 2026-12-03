@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Zap,
   Gift,
+  Egg,
 } from 'lucide-react';
 import {
   BankAccount,
@@ -54,7 +55,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
 }) => {
   const isSale = initialType === 'Income';
   const [showQuickBankModal, setShowQuickBankModal] = useState(false);
-  const [saleMode, setSaleMode] = useState<'actual' | 'gift'>('actual');
+  const [saleMode, setSaleMode] = useState<'actual' | 'loose' | 'gift'>('actual');
   const [date, setDate] = useState(getTodayDateStr);
   const [head, setHead] = useState<string>(isSale ? 'EGG' : '');
   const [flockName, setFlockName] = useState<string>('');
@@ -139,6 +140,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
   }, [isOpen, initialType]);
 
   const isGiftSale = isSale && saleMode === 'gift';
+  const isLooseSale = isSale && saleMode === 'loose';
 
   if (!isOpen) return null;
 
@@ -241,15 +243,19 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
         return;
       }
     } else if (isSale) {
-      if (!head) {
+      if (!isLooseSale && !head) {
         setFormError('Please select a sales category.');
         return;
       }
-      if (head === 'EGG' && totalEggs <= 0) {
-        setFormError('Please enter egg dispatch volume (at least 1 carton, tray, or egg).');
+      if ((head === 'EGG' || isLooseSale) && totalEggs <= 0) {
+        setFormError(
+          isLooseSale
+            ? 'Please enter loose egg volume (at least 1 carton, tray, or egg).'
+            : 'Please enter egg dispatch volume (at least 1 carton, tray, or egg).'
+        );
         return;
       }
-      if (head !== 'EGG' && (!otherQty || Number(otherQty) <= 0)) {
+      if (!isLooseSale && head !== 'EGG' && (!otherQty || Number(otherQty) <= 0)) {
         setFormError('Please enter a valid quantity greater than 0.');
         return;
       }
@@ -320,7 +326,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
         : '';
     const matchedBank = bankAccounts.find((b) => String(b.id) === String(effectiveBankId));
 
-    const effectiveHead = isGiftSale ? 'EGG' : head;
+    const effectiveHead = isGiftSale || isLooseSale ? 'EGG' : head;
     const finalQty = isSale
       ? effectiveHead === 'EGG'
         ? totalEggs
@@ -345,6 +351,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
       amount: numAmt,
       totalAmount: numAmt,
       isGift: isGiftSale,
+      isLooseSale,
       date: date || getTodayDateStr(),
       referenceNo,
       challanNo: isGiftSale ? 'GIFT' : challanNo,
@@ -356,6 +363,8 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
         description.trim() ||
         (isGiftSale
           ? `Gift Eggs (F.O.C) — ${partyName.trim()}`
+          : isLooseSale
+          ? `Loose Eggs Sale — ${partyName.trim()}`
           : partyName.trim()
           ? `${effectiveHead} Sale — ${partyName.trim()}`
           : `${effectiveHead}: Manual entry`),
@@ -438,49 +447,75 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
               </div>
             )}
 
-            {/* Actual Sale vs Gift Sale Toggle */}
+            {/* Actual Sale vs Loose Eggs Sale vs Gift Sale Toggle */}
             {isSale && (
-              <div className="grid grid-cols-2 gap-2.5 p-1.5 bg-slate-100 rounded-2xl border border-slate-200/80">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSaleMode('actual');
-                    setFormError(null);
-                  }}
-                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    saleMode === 'actual'
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                  }`}
-                >
-                  <DollarSign className="w-4 h-4" />
-                  <span>Actual Sale (Priced)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSaleMode('gift');
-                    setHead('EGG');
-                    setUnitPrice(0);
-                    setAmount(0);
-                    setOnlineAmount(0);
-                    setCashAmount(0);
-                    setFormError(null);
-                  }}
-                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    saleMode === 'gift'
-                      ? 'bg-purple-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                  }`}
-                >
-                  <Gift className="w-4 h-4" />
-                  <span>Gift Sale (Rs. 0 / F.O.C)</span>
-                </button>
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 bg-slate-100 rounded-2xl border border-slate-200/80">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaleMode('actual');
+                      setFormError(null);
+                    }}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      saleMode === 'actual'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+                  >
+                    <DollarSign className="w-4 h-4" />
+                    <span>Actual Sale (Priced)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaleMode('loose');
+                      setHead('EGG');
+                      setFormError(null);
+                    }}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      saleMode === 'loose'
+                        ? 'bg-amber-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+                  >
+                    <Egg className="w-4 h-4" />
+                    <span>Loose Eggs Sale</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaleMode('gift');
+                      setHead('EGG');
+                      setUnitPrice(0);
+                      setAmount(0);
+                      setOnlineAmount(0);
+                      setCashAmount(0);
+                      setFormError(null);
+                    }}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      saleMode === 'gift'
+                        ? 'bg-purple-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+                  >
+                    <Gift className="w-4 h-4" />
+                    <span>Gift Sale (Rs. 0 / F.O.C)</span>
+                  </button>
+                </div>
+                {isLooseSale && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] font-semibold text-amber-800 flex items-center gap-2">
+                    <Egg className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span>
+                      Low-price loose/broken egg sale — sold eggs are automatically deducted from Rejection / Broken Eggs.
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
             {/* Primary Details */}
-            <div className={`grid grid-cols-1 ${isSale && !isGiftSale ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 sm:gap-5`}>
+            <div className={`grid grid-cols-1 ${isSale && saleMode === 'actual' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 sm:gap-5`}>
               <UIInput
                 label="Date"
                 type="date"
@@ -509,7 +544,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
                 <option value="Unit 3">Unit 3 (Flock 10)</option>
               </UISelect>
 
-              {isSale && !isGiftSale && (
+              {isSale && saleMode === 'actual' && (
                 <UISelect
                   label="Sales Category / Head"
                   required
@@ -528,14 +563,14 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
               )}
             </div>
 
-            {/* Dynamic Egg Volume Counter (appears whenever EGG is selected on Sales form or in Gift mode) */}
-            {isSale && (head === 'EGG' || isGiftSale) && (
-              <div className={`p-4 sm:p-5 rounded-2xl border shadow-2xs space-y-3 ${isGiftSale ? 'bg-purple-50/50 border-purple-200/80' : 'bg-sky-50/50 border-sky-200/80'}`}>
+            {/* Dynamic Egg Volume Counter (appears whenever EGG is selected on Sales form or in Loose/Gift mode) */}
+            {isSale && (head === 'EGG' || isGiftSale || isLooseSale) && (
+              <div className={`p-4 sm:p-5 rounded-2xl border shadow-2xs space-y-3 ${isGiftSale ? 'bg-purple-50/50 border-purple-200/80' : isLooseSale ? 'bg-amber-50/60 border-amber-200/80' : 'bg-sky-50/50 border-sky-200/80'}`}>
                 <div className="flex items-center justify-between">
-                  <span className={`text-[11px] font-black uppercase tracking-wider ${isGiftSale ? 'text-purple-900' : 'text-sky-900'}`}>
-                    {isGiftSale ? 'Gifted Eggs Dispatch (Zero Price / F.O.C)' : 'Egg Dispatch Counter'}
+                  <span className={`text-[11px] font-black uppercase tracking-wider ${isGiftSale ? 'text-purple-900' : isLooseSale ? 'text-amber-900' : 'text-sky-900'}`}>
+                    {isGiftSale ? 'Gifted Eggs Dispatch (Zero Price / F.O.C)' : isLooseSale ? 'Loose / Broken Eggs Dispatch' : 'Egg Dispatch Counter'}
                   </span>
-                  <span className="text-[11px] font-semibold text-sky-700">
+                  <span className={`text-[11px] font-semibold ${isLooseSale ? 'text-amber-700' : 'text-sky-700'}`}>
                     1 Carton = 360 Eggs • 1 Tray = 30 Eggs
                   </span>
                 </div>
@@ -662,7 +697,13 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
 
                 <div>
                   <UIInput
-                    label={head === 'EGG' ? 'Price / Egg (PKR)' : 'Unit Price (PKR)'}
+                    label={
+                      isLooseSale
+                        ? 'Loose Price / Egg (PKR — Low Rate)'
+                        : head === 'EGG'
+                        ? 'Price / Egg (PKR)'
+                        : 'Unit Price (PKR)'
+                    }
                     type="number"
                     step="0.01"
                     min="0"
@@ -679,8 +720,8 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
                       setFormError(null);
                     }}
                   />
-                  {head === 'EGG' && (
-                    <span className="text-[10px] text-emerald-700 font-semibold mt-1 block font-mono">
+                  {(head === 'EGG' || isLooseSale) && (
+                    <span className={`text-[10px] font-semibold mt-1 block font-mono ${isLooseSale ? 'text-amber-700' : 'text-emerald-700'}`}>
                       = Rs. {Math.round((Number(unitPrice) || 0) * 360).toLocaleString()} / carton
                     </span>
                   )}
@@ -690,7 +731,8 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
                   <UIInput
                     label="Total Sale Amount (PKR)"
                     type="number"
-                    min="1"
+                    step="0.01"
+                    min="0.01"
                     required
                     value={amount}
                     onFocus={() => {
@@ -994,6 +1036,8 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
                   ? 'Saving...'
                   : isGiftSale
                   ? 'Save Gift Egg Record'
+                  : isLooseSale
+                  ? 'Save Loose Eggs Sale'
                   : isSale
                   ? 'Save Sale Record'
                   : 'Save Expense Voucher'}

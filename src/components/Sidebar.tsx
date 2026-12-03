@@ -162,7 +162,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'expenses', label: 'Expenses', icon: ArrowDownRight },
         { id: 'stocks', label: 'Stocks', icon: Boxes },
         { id: 'salaries', label: 'Salaries', icon: Users },
-        { id: 'ledger', label: 'Ledger', icon: BookOpenCheck },
         { id: 'reports', label: 'Reports', icon: FileBarChart2 },
         { id: 'power-consumption', label: 'Power Consumption', icon: Zap },
       ],
@@ -172,6 +171,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items: [
         { id: 'farms', label: 'Farms', icon: Building2 },
         { id: 'users', label: 'User Management', icon: UserCheck },
+        { id: 'ledger', label: 'Ledgers', icon: BookOpenCheck },
       ],
     },
   ];

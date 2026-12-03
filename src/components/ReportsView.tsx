@@ -53,6 +53,11 @@ import {
   normalizeDateStr,
 } from '../utils/ceoReportCalculations.ts';
 import {
+  LooseEggSaleLike,
+  isLooseEggSaleRecord,
+  sumLooseEggsSold,
+} from '../utils/eggSales.ts';
+import {
   SALES_SUMMARY,
   liveSalesBreakdown,
   unitWiseSalesSummary,
@@ -78,6 +83,7 @@ interface ReportsViewProps {
   mortalityLogs: MortalityLog[];
   consumptionLogs: FeedConsumption[];
   financials?: FinancialRecord[];
+  looseEggSales?: LooseEggSaleLike[];
   inventory?: InventoryItem[];
   bankAccounts?: BankAccount[];
   onAddBank?: (bank: BankAccount) => void;
@@ -101,6 +107,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   mortalityLogs,
   consumptionLogs,
   financials = [],
+  looseEggSales = [],
   inventory = [],
   bankAccounts = [],
   onAddBank = () => {},
@@ -467,10 +474,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     });
   }, [consumptionLogs, selectedUnit, fromDate, toDate]);
 
+  const effectiveLooseSales = useMemo(
+    () => (looseEggSales.length > 0 ? looseEggSales : salesDataset.filter(isLooseEggSaleRecord)),
+    [looseEggSales, salesDataset]
+  );
+
   // Aggregated Stats
   const eggTotals = useMemo(() => {
     const totalEggs = filteredEggs.reduce((acc, curr) => acc + (curr.totalEggs || 0), 0);
-    const brokenEggs = filteredEggs.reduce((acc, curr) => acc + (curr.damagedEggs || curr.brokenEggs || 0), 0);
+    const grossBrokenEggs = filteredEggs.reduce((acc, curr) => acc + (curr.damagedEggs || curr.brokenEggs || 0), 0);
+    const looseEggsSold = sumLooseEggsSold(effectiveLooseSales, {
+      selectedUnit,
+      fromDate,
+      toDate,
+    });
+    const brokenEggs = Math.max(0, grossBrokenEggs - looseEggsSold);
     const cleanTrays = filteredEggs.reduce(
       (acc, curr) => acc + (curr.cleanTrays || Math.floor((curr.totalEggs - (curr.damagedEggs || 0)) / 30)),
       0
@@ -479,8 +497,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       filteredEggs.length > 0
         ? (filteredEggs.reduce((acc, curr) => acc + (curr.layingRatePercent || 0), 0) / filteredEggs.length).toFixed(1)
         : '0.0';
-    return { totalEggs, brokenEggs, cleanTrays, avgLaying, count: filteredEggs.length };
-  }, [filteredEggs]);
+    return { totalEggs, brokenEggs, grossBrokenEggs, looseEggsSold, cleanTrays, avgLaying, count: filteredEggs.length };
+  }, [filteredEggs, effectiveLooseSales, selectedUnit, fromDate, toDate]);
 
   const salesTotals = useMemo(() => {
     const totalRevenue = filteredSales.reduce((acc, curr) => acc + (curr.amount || 0), 0);
@@ -1762,7 +1780,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 text: `${((eggTotals.brokenEggs / (eggTotals.totalEggs || 1)) * 100).toFixed(2)}% loss`,
                 color: 'rose',
               }}
-              subtext="Total cracked/broken eggs reported"
+              subtext={
+                eggTotals.looseEggsSold > 0
+                  ? `${eggTotals.grossBrokenEggs.toLocaleString()} gross − ${eggTotals.looseEggsSold.toLocaleString()} loose sold`
+                  : 'Total cracked/broken eggs reported'
+              }
             />
 
             <StatCard

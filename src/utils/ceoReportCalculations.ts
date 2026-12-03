@@ -2,6 +2,7 @@ import { Flock, FeedConsumption, FinancialRecord, InventoryItem, BankAccount } f
 import { DetailedEggProduction } from '../data/liveEggProductions.ts';
 import { SaleRecord } from '../data/liveSales.ts';
 import { StockRecord } from '../data/liveStocks.ts';
+import { isLooseEggSaleRecord, isGiftSaleRecord, getLooseEggSaleQuantity } from './eggSales.ts';
 
 export const MONTH_OPTIONS = [
   { value: 'all', label: 'All Months (Full Year)' },
@@ -375,8 +376,8 @@ export function computeCeoSummary(params: {
   const prevEggs = unitEggs.filter((e) => isBeforePeriod(e.date));
 
   const totalEggsProduced = periodEggs.reduce((s, e) => s + (Number(e.totalEggs) || 0), 0);
-  const brokenEggs = periodEggs.reduce((s, e) => s + (Number(e.damagedEggs ?? e.brokenEggs) || 0), 0);
-  const cleanEggsProduced = Math.max(0, totalEggsProduced - brokenEggs);
+  const grossBrokenEggs = periodEggs.reduce((s, e) => s + (Number(e.damagedEggs ?? e.brokenEggs) || 0), 0);
+  const cleanEggsProduced = Math.max(0, totalEggsProduced - grossBrokenEggs);
   const totalCartonsProduced = totalEggsProduced / 360;
   const avgLayingRate =
     periodEggs.length > 0
@@ -384,8 +385,8 @@ export function computeCeoSummary(params: {
       : 0;
 
   const prevEggsProduced = prevEggs.reduce((s, e) => s + (Number(e.totalEggs) || 0), 0);
-  const prevBrokenEggs = prevEggs.reduce((s, e) => s + (Number(e.damagedEggs ?? e.brokenEggs) || 0), 0);
-  const prevCleanEggsProduced = prevEggsProduced - prevBrokenEggs;
+  const prevGrossBrokenEggs = prevEggs.reduce((s, e) => s + (Number(e.damagedEggs ?? e.brokenEggs) || 0), 0);
+  const prevCleanEggsProduced = prevEggsProduced - prevGrossBrokenEggs;
 
   // Period Sales
   const periodSales = unitSales.filter((s) => isInPeriod(s.date));
@@ -393,7 +394,10 @@ export function computeCeoSummary(params: {
 
   let totalSalesRevenue = 0;
   let eggSalesRevenue = 0;
+  let regularEggRevenue = 0;
   let eggsSold = 0;
+  let regularEggsSold = 0;
+  let looseEggsSold = 0;
   let eggSalesCount = 0;
   let onlineCollections = 0;
   let cashCollections = 0;
@@ -407,22 +411,32 @@ export function computeCeoSummary(params: {
     salesHeadMap[head].amount += amt;
     salesHeadMap[head].count += 1;
 
-    if (isEggSaleRecord(s)) {
+    if (isLooseEggSaleRecord(s)) {
       eggSalesRevenue += amt;
       eggSalesCount += 1;
-      eggsSold += getEggSaleQuantity(s);
+      looseEggsSold += getLooseEggSaleQuantity(s);
+    } else if (isEggSaleRecord(s)) {
+      eggSalesRevenue += amt;
+      eggSalesCount += 1;
+      const qty = getEggSaleQuantity(s);
+      eggsSold += qty;
+      if (!isGiftSaleRecord(s)) {
+        regularEggRevenue += amt;
+        regularEggsSold += qty;
+      }
     }
     const online = Number((s as any).onlinePayment) || (s.paymentMethod === 'Bank Transfer' ? amt : 0);
     const cash = Number((s as any).cashPayment) || (s.paymentMethod === 'Cash' ? amt : 0);
     onlineCollections += online;
     cashCollections += cash;
   }
+  const brokenEggs = Math.max(0, grossBrokenEggs - looseEggsSold);
   const otherSalesRevenue = Math.max(0, totalSalesRevenue - eggSalesRevenue);
   const cartonsSold = eggsSold / 360;
 
   const prevSalesRevenue = prevSales.reduce((sum, s) => sum + (Number(s.amount ?? s.totalAmount) || 0), 0);
   const prevEggsSold = prevSales
-    .filter((s) => isEggSaleRecord(s))
+    .filter((s) => isEggSaleRecord(s) && !isLooseEggSaleRecord(s))
     .reduce((sum, s) => sum + getEggSaleQuantity(s), 0);
 
   // Feed Consumption & Stock (All FEED stock records)
@@ -602,7 +616,13 @@ export function computeCeoSummary(params: {
   const carriedNextEggs = carriedPrevEggs + cleanEggsProduced - eggsSold;
   const carriedNextCartons = carriedNextEggs / 360;
 
-  const avgCartonPrice = cartonsSold > 0 ? eggSalesRevenue / cartonsSold : 0;
+  const regularCartonsSold = regularEggsSold / 360;
+  const avgCartonPrice =
+    regularCartonsSold > 0
+      ? regularEggRevenue / regularCartonsSold
+      : cartonsSold > 0
+      ? eggSalesRevenue / cartonsSold
+      : 0;
   const avgEggPrice = avgCartonPrice > 0 ? avgCartonPrice / 360 : 0;
   const carriedNextEggValue = Math.max(0, carriedNextCartons) * avgCartonPrice;
 
@@ -771,6 +791,7 @@ export function computeMonthlyBreakdown(params: {
         (s) =>
           matchesSelectedUnit(s, selectedUnit) &&
           isEggSaleRecord(s) &&
+          !isLooseEggSaleRecord(s) &&
           normalizeDateStr(s.date) < yearStart
       )
       .reduce((s, x) => s + getEggSaleQuantity(x), 0);
@@ -811,11 +832,20 @@ export function computeMonthlyBreakdown(params: {
     );
 
     const totalEggsProduced = mEggs.reduce((s, e) => s + (Number(e.totalEggs) || 0), 0);
-    const brokenEggs = mEggs.reduce((s, e) => s + (Number(e.damagedEggs ?? e.brokenEggs) || 0), 0);
-    const netEggsProduced = Math.max(0, totalEggsProduced - brokenEggs);
-    const eggSales = mSales.filter((s) => isEggSaleRecord(s));
+    const grossBrokenEggs = mEggs.reduce((s, e) => s + (Number(e.damagedEggs ?? e.brokenEggs) || 0), 0);
+    const netEggsProduced = Math.max(0, totalEggsProduced - grossBrokenEggs);
+    const looseEggSales = mSales.filter((s) => isLooseEggSaleRecord(s));
+    const looseEggsSold = looseEggSales.reduce((s, x) => s + getLooseEggSaleQuantity(x), 0);
+    const brokenEggs = Math.max(0, grossBrokenEggs - looseEggsSold);
+
+    const eggSales = mSales.filter((s) => isEggSaleRecord(s) && !isLooseEggSaleRecord(s));
     const eggsSold = eggSales.reduce((s, x) => s + getEggSaleQuantity(x), 0);
-    const eggRevenue = eggSales.reduce((s, x) => s + (Number(x.amount ?? x.totalAmount) || 0), 0);
+    const regularEggSales = eggSales.filter((s) => !isGiftSaleRecord(s));
+    const regularEggRevenue = regularEggSales.reduce((s, x) => s + (Number(x.amount ?? x.totalAmount) || 0), 0);
+    const regularCartonsSold = regularEggSales.reduce((s, x) => s + getEggSaleQuantity(x), 0) / 360;
+    const eggRevenue =
+      eggSales.reduce((s, x) => s + (Number(x.amount ?? x.totalAmount) || 0), 0) +
+      looseEggSales.reduce((s, x) => s + (Number(x.amount ?? x.totalAmount) || 0), 0);
     const totalSales = mSales.reduce((s, x) => s + (Number(x.amount ?? x.totalAmount) || 0), 0);
 
     const nonFeedMonthExpenses = mExpenses
@@ -856,7 +886,7 @@ export function computeMonthlyBreakdown(params: {
     const feedReceivedBags = mStocks.reduce((s, k) => s + (Number(k.quantity) || 0), 0);
 
     const carriedPrevCartons = runningEggsBalance / 360;
-    runningEggsBalance = runningEggsBalance + (totalEggsProduced - brokenEggs) - eggsSold;
+    runningEggsBalance = runningEggsBalance + (totalEggsProduced - grossBrokenEggs) - eggsSold;
     const carriedNextCartons = runningEggsBalance / 360;
 
     const carriedPrevFeedBags = runningFeedBalance;
@@ -871,7 +901,12 @@ export function computeMonthlyBreakdown(params: {
       .reduce((s, x) => s + (Number(x.amount ?? (x as any).expenseCost) || 0), 0);
     const monthBirdExpenses = feedConsumedExpense + nonFeedBirdMonthExpenses;
     const cartonsSold = eggsSold / 360;
-    const avgCartonPrice = cartonsSold > 0 ? eggRevenue / cartonsSold : 0;
+    const avgCartonPrice =
+      regularCartonsSold > 0
+        ? regularEggRevenue / regularCartonsSold
+        : cartonsSold > 0
+        ? eggRevenue / cartonsSold
+        : 0;
     const avgPerBirdCost = activeBirds > 0 ? monthBirdExpenses / activeBirds : 0;
 
     return {
@@ -882,7 +917,7 @@ export function computeMonthlyBreakdown(params: {
       brokenEggs,
       brokenCartons: brokenEggs / 360,
       netEggsProduced,
-      netCartonsProduced: (totalEggsProduced - brokenEggs) / 360,
+      netCartonsProduced: (totalEggsProduced - grossBrokenEggs) / 360,
       eggsSold,
       cartonsSold,
       totalSales,
@@ -892,7 +927,7 @@ export function computeMonthlyBreakdown(params: {
       feedConsumedBags,
       feedReceivedBags,
       carriedPrevCartons,
-      remainingProductionCartons: (totalEggsProduced - brokenEggs - eggsSold) / 360,
+      remainingProductionCartons: (totalEggsProduced - grossBrokenEggs - eggsSold) / 360,
       carriedNextCartons,
       carriedPrevFeedBags,
       totalAvailableFeedBags,

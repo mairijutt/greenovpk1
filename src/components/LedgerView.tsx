@@ -157,15 +157,15 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     date: new Date().toISOString().slice(0, 10),
     voucherNo: '',
     vehicleNo: '',
-    description: 'Sale MF-13-C-LAYER CAGES',
-    subParty: 'A&A PF MANGA PULL DUNYAPUR ROAD MULTAN',
-    qty: '250',
-    rate: '6365',
-    amount: String(250 * 6365),
+    description: '',
+    subParty: '',
+    qty: '',
+    rate: '',
+    amount: '',
     discount: '0',
     freight: '0',
     addition: '0',
-    debit: String(250 * 6365),
+    debit: '',
     credit: '0',
     notes: '',
   });
@@ -520,27 +520,11 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   // ---------- HANDLERS: FEED LEDGER ENTRY ----------
   const recalculateFeedAmounts = (
     next: typeof feedForm,
-    changedField?: 'qty' | 'rate' | 'discount' | 'freight' | 'addition' | 'entryType'
+    changedField?: 'qty' | 'rate' | 'debit' | 'entryType'
   ) => {
     const qty = Math.max(0, Number(next.qty) || 0);
     const rate = Math.max(0, Number(next.rate) || 0);
-    const discount = Math.max(0, Number(next.discount) || 0);
-    const freight = Math.max(0, Number(next.freight) || 0);
-    const addition = Math.max(0, Number(next.addition) || 0);
 
-    if (next.entryType === 'credit_purchase' || next.entryType === 'cash_purchase') {
-      const amount =
-        changedField === 'qty' || changedField === 'rate' || changedField === 'entryType'
-          ? Math.round(qty * rate)
-          : Math.max(0, Number(next.amount) || 0);
-      const netDebit = Math.max(0, Math.round(amount - discount - freight + addition));
-      return {
-        ...next,
-        amount: String(amount),
-        debit: String(netDebit),
-        credit: next.entryType === 'cash_purchase' ? String(netDebit) : '0',
-      };
-    }
     if (next.entryType === 'payment') {
       return {
         ...next,
@@ -553,19 +537,22 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         debit: '0',
       };
     }
-    if (next.entryType === 'freight') {
-      return {
-        ...next,
-        qty: '0',
-        rate: '0',
-        amount: '0',
-        discount: '0',
-        freight: '0',
-        addition: '0',
-        credit: '0',
-      };
-    }
-    return next;
+
+    const total =
+      changedField === 'debit'
+        ? Math.max(0, Number(next.debit) || 0)
+        : Math.round(qty * rate);
+
+    return {
+      ...next,
+      entryType: 'credit_purchase' as FeedLedgerEntryType,
+      amount: total > 0 ? String(total) : '',
+      debit: total > 0 ? String(total) : '',
+      discount: '0',
+      freight: '0',
+      addition: '0',
+      credit: '0',
+    };
   };
 
   const openAddFeedEntryModal = () => {
@@ -577,9 +564,6 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     const defaultFid = selectedUnit !== 'all' ? selectedUnit : matchedDist?.flockId || '10';
     setEditingFeedEntry(null);
     setFormError(null);
-    const qty = 250;
-    const rate = 6365;
-    const amt = qty * rate;
     setFeedForm({
       entryType: 'credit_purchase',
       distributorId: defaultDistId,
@@ -587,15 +571,15 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       date: new Date().toISOString().slice(0, 10),
       voucherNo: '',
       vehicleNo: '',
-      description: 'Sale MF-13-C-LAYER CAGES(20th-76th WEEK)',
-      subParty: 'A&A PF MANGA PULL DUNYAPUR ROAD MULTAN',
-      qty: String(qty),
-      rate: String(rate),
-      amount: String(amt),
+      description: '',
+      subParty: '',
+      qty: '',
+      rate: '',
+      amount: '',
       discount: '0',
       freight: '0',
       addition: '0',
-      debit: String(amt),
+      debit: '',
       credit: '0',
       notes: '',
     });
@@ -605,23 +589,26 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const openEditFeedEntryModal = (entry: FeedLedgerEntry) => {
     setEditingFeedEntry(entry);
     setFormError(null);
+    const normalizedType: FeedLedgerEntryType =
+      entry.entryType === 'payment' ? 'payment' : 'credit_purchase';
+    const debitVal = normalizedType === 'payment' ? 0 : Number(entry.debit || entry.amount || 0);
     setFeedForm({
-      entryType: entry.entryType,
+      entryType: normalizedType,
       distributorId: entry.distributorId,
       flockId: String(entry.flockId),
       date: entry.date,
       voucherNo: entry.voucherNo || '',
       vehicleNo: entry.vehicleNo || '',
       description: entry.description || '',
-      subParty: entry.subParty || '',
-      qty: String(entry.qty || 0),
-      rate: String(entry.rate || 0),
-      amount: String(entry.amount || 0),
-      discount: String(entry.discount || 0),
-      freight: String(entry.freight || 0),
-      addition: String(entry.addition || 0),
-      debit: String(entry.debit || 0),
-      credit: String(entry.credit || 0),
+      subParty: '',
+      qty: normalizedType === 'payment' ? '0' : String(entry.qty || 0),
+      rate: normalizedType === 'payment' ? '0' : String(entry.rate || 0),
+      amount: normalizedType === 'payment' ? '0' : String(debitVal),
+      discount: '0',
+      freight: '0',
+      addition: '0',
+      debit: normalizedType === 'payment' ? '0' : String(debitVal),
+      credit: normalizedType === 'payment' ? String(entry.credit || 0) : '0',
       notes: entry.notes || '',
     });
     setShowFeedEntryModal(true);
@@ -638,19 +625,21 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       setFormError('Please enter a description.');
       return;
     }
-    const debit = Math.max(0, Number(feedForm.debit) || 0);
-    const credit = Math.max(0, Number(feedForm.credit) || 0);
-    if (debit === 0 && credit === 0 && feedForm.entryType !== 'adjustment') {
-      setFormError('Either Debit or Credit amount must be greater than 0.');
+
+    const isPayment = feedForm.entryType === 'payment';
+    const debit = isPayment ? 0 : Math.max(0, Number(feedForm.debit) || 0);
+    const credit = isPayment ? Math.max(0, Number(feedForm.credit) || 0) : 0;
+
+    if (!isPayment && debit <= 0) {
+      setFormError('Please enter valid Bags & Rate (or total credit amount greater than 0).');
+      return;
+    }
+    if (isPayment && credit <= 0) {
+      setFormError('Payment amount must be greater than 0.');
       return;
     }
 
-    const paymentBasis: FeedPaymentBasis =
-      feedForm.entryType === 'payment'
-        ? 'Payment'
-        : feedForm.entryType === 'cash_purchase' || feedForm.entryType === 'freight'
-        ? 'Cash'
-        : 'Credit';
+    const paymentBasis: FeedPaymentBasis = isPayment ? 'Payment' : 'Credit';
 
     setFormSaving(true);
     setFormError(null);
@@ -662,17 +651,17 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         flockName: getFlockName(feedForm.flockId),
         date: feedForm.date,
         voucherNo: feedForm.voucherNo.trim(),
-        vehicleNo: feedForm.vehicleNo.trim(),
-        entryType: feedForm.entryType,
+        vehicleNo: isPayment ? '' : feedForm.vehicleNo.trim(),
+        entryType: (isPayment ? 'payment' : 'credit_purchase') as FeedLedgerEntryType,
         paymentBasis,
         description: feedForm.description.trim(),
-        subParty: feedForm.subParty.trim(),
-        qty: Math.max(0, Number(feedForm.qty) || 0),
-        rate: Math.max(0, Number(feedForm.rate) || 0),
-        amount: Math.max(0, Number(feedForm.amount) || 0),
-        discount: Math.max(0, Number(feedForm.discount) || 0),
-        freight: Math.max(0, Number(feedForm.freight) || 0),
-        addition: Math.max(0, Number(feedForm.addition) || 0),
+        subParty: '',
+        qty: isPayment ? 0 : Math.max(0, Number(feedForm.qty) || 0),
+        rate: isPayment ? 0 : Math.max(0, Number(feedForm.rate) || 0),
+        amount: isPayment ? 0 : debit,
+        discount: 0,
+        freight: 0,
+        addition: 0,
         debit,
         credit,
         notes: feedForm.notes.trim(),
@@ -2260,14 +2249,12 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             )}
 
             <form onSubmit={handleSaveFeedEntry} className="space-y-3.5">
-              {/* Entry Kind Selector */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {/* Entry Kind Selector (Credit Feed Supply or Payment to Distributor) */}
+              <div className="grid grid-cols-2 gap-2">
                 {(
                   [
                     { id: 'credit_purchase', label: 'Credit Feed Supply' },
-                    { id: 'cash_purchase', label: 'Cash Feed Purchase' },
                     { id: 'payment', label: 'Payment to Distributor' },
-                    { id: 'freight', label: 'Cash Freight Paid' },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -2279,12 +2266,6 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                           {
                             ...prev,
                             entryType: opt.id,
-                            description:
-                              opt.id === 'payment'
-                                ? 'REC IN MBL, A & A P/F MULTAN'
-                                : opt.id === 'freight'
-                                ? 'CASH PAID; FREIGHT OF FEED'
-                                : 'Sale MF-13-C-LAYER CAGES(20th-76th WEEK)',
                           },
                           'entryType'
                         )
@@ -2351,37 +2332,29 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className={`grid grid-cols-1 ${feedForm.entryType === 'payment' ? '' : 'sm:grid-cols-2'} gap-3`}>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Voucher No</label>
+                  <label className="block font-bold text-slate-700 mb-1">Voucher / Reference No</label>
                   <input
                     type="text"
                     value={feedForm.voucherNo}
                     onChange={(e) => setFeedForm((p) => ({ ...p, voucherNo: e.target.value }))}
-                    placeholder="e.g. SPU1-8630 or BRHO-5853"
+                    placeholder={feedForm.entryType === 'payment' ? 'e.g. BRHO-5853 or Bank Ref' : 'e.g. SPU1-8630'}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900"
                   />
                 </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Vehicle No</label>
-                  <input
-                    type="text"
-                    value={feedForm.vehicleNo}
-                    onChange={(e) => setFeedForm((p) => ({ ...p, vehicleNo: e.target.value }))}
-                    placeholder="e.g. FS-5585"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Sub Party</label>
-                  <input
-                    type="text"
-                    value={feedForm.subParty}
-                    onChange={(e) => setFeedForm((p) => ({ ...p, subParty: e.target.value }))}
-                    placeholder="Farm address / sub party"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-slate-900"
-                  />
-                </div>
+                {feedForm.entryType !== 'payment' && (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Vehicle No</label>
+                    <input
+                      type="text"
+                      value={feedForm.vehicleNo}
+                      onChange={(e) => setFeedForm((p) => ({ ...p, vehicleNo: e.target.value }))}
+                      placeholder="e.g. FS-5585"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2391,139 +2364,88 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   required
                   value={feedForm.description}
                   onChange={(e) => setFeedForm((p) => ({ ...p, description: e.target.value }))}
-                  placeholder="Feed product or payment description"
+                  placeholder={
+                    feedForm.entryType === 'payment'
+                      ? 'e.g. Bank Transfer / Payment to Distributor'
+                      : 'e.g. Layer Feed 13-C (50kg bags)'
+                  }
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-slate-900"
                 />
               </div>
 
-              {(feedForm.entryType === 'credit_purchase' ||
-                feedForm.entryType === 'cash_purchase') && (
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
+              {feedForm.entryType !== 'payment' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Qty (Bags)
+                      Qty (Bags) *
                     </label>
                     <input
                       type="number"
                       min="0"
+                      required
                       value={feedForm.qty}
                       onChange={(e) =>
                         setFeedForm((p) =>
                           recalculateFeedAmounts({ ...p, qty: e.target.value }, 'qty')
                         )
                       }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
+                      placeholder="e.g. 250"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Rate / Bag
+                      Rate / Bag (Rs.) *
                     </label>
                     <input
                       type="number"
                       min="0"
+                      required
                       value={feedForm.rate}
                       onChange={(e) =>
                         setFeedForm((p) =>
                           recalculateFeedAmounts({ ...p, rate: e.target.value }, 'rate')
                         )
                       }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
+                      placeholder="e.g. 6365"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Gross Amt
+                      Total Credit Amount (Debit Rs.) *
                     </label>
                     <input
                       type="number"
                       min="0"
-                      value={feedForm.amount}
+                      required
+                      value={feedForm.debit}
                       onChange={(e) =>
                         setFeedForm((p) =>
-                          recalculateFeedAmounts({ ...p, amount: e.target.value })
+                          recalculateFeedAmounts({ ...p, debit: e.target.value }, 'debit')
                         )
                       }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Discount
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={feedForm.discount}
-                      onChange={(e) =>
-                        setFeedForm((p) =>
-                          recalculateFeedAmounts({ ...p, discount: e.target.value }, 'discount')
-                        )
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Freight
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={feedForm.freight}
-                      onChange={(e) =>
-                        setFeedForm((p) =>
-                          recalculateFeedAmounts({ ...p, freight: e.target.value }, 'freight')
-                        )
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Addition
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={feedForm.addition}
-                      onChange={(e) =>
-                        setFeedForm((p) =>
-                          recalculateFeedAmounts({ ...p, addition: e.target.value }, 'addition')
-                        )
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
+                      placeholder="Auto: Bags × Rate"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 bg-white"
                     />
                   </div>
                 </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+              ) : (
+                <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-3">
                   <label className="block font-bold text-slate-700 mb-1">
-                    Debit (Payable / Invoice Amount Rs.)
+                    Amount Paid (Credit Rs.) *
                   </label>
                   <input
                     type="number"
-                    min="0"
-                    value={feedForm.debit}
-                    onChange={(e) => setFeedForm((p) => ({ ...p, debit: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Credit (Cash / Bank Paid Rs.)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
+                    min="1"
+                    required
                     value={feedForm.credit}
                     onChange={(e) => setFeedForm((p) => ({ ...p, credit: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-emerald-800"
+                    placeholder="Enter amount paid to distributor"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-emerald-800 bg-white"
                   />
                 </div>
-              </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
