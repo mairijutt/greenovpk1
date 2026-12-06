@@ -56,6 +56,7 @@ import {
   matchesUnitScope,
 } from '../utils/eggSales.ts';
 import { downloadRecordsCSV, downloadRecordsPDF } from '../utils/exportRecords.ts';
+import { readAttachmentWithCompression } from '../utils/imageCompress.ts';
 import {
   StatCard,
   PageHeader,
@@ -255,6 +256,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [attachmentName, setAttachmentName] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [pendingClientId, setPendingClientId] = useState<string>('');
   const [previewRecord, setPreviewRecord] = useState<FinancialRecord | null>(null);
 
   const openAddModal = () => {
@@ -262,6 +264,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setFormError(null);
     setPricingDriver('amount');
     setSaleMode('actual');
+    setPendingClientId(`${nextTxType === 'Income' ? 'inc' : 'exp'}-${Date.now()}`);
     setNewRecord({
       date: getTodayDateStr(),
       type: nextTxType,
@@ -288,20 +291,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setShowModal(true);
   };
 
-  const handleAttachmentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAttachmentChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        setFormError('File size exceeds 3MB limit. Please compress or upload a smaller file.');
-        return;
-      }
-      setFormError(null);
-      setAttachmentName(file.name);
-      const reader = new FileReader();
-      reader.onload = () => {
-        setAttachmentData(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    setFormError(null);
+    try {
+      const { name, data } = await readAttachmentWithCompression(file, 3);
+      setAttachmentName(name);
+      setAttachmentData(data);
+    } catch (err: any) {
+      setFormError(err?.message || 'Failed to read attachment file.');
     }
   };
 
@@ -1439,8 +1438,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         : Number((finalAmount / finalQty).toFixed(2))
       : undefined;
 
+    const txClientId = pendingClientId || `${isSaleEntry ? 'inc' : 'exp'}-${Date.now()}`;
+    if (!pendingClientId) setPendingClientId(txClientId);
+
     const record: FinancialRecord = {
-      id: `${isSaleEntry ? 'inc' : 'exp'}-${Date.now()}`,
+      id: txClientId,
       trackingId: Number(trackingId),
       type: newRecord.type,
       category: effectiveHead,

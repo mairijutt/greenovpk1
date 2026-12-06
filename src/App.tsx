@@ -1040,7 +1040,8 @@ export default function App() {
       const canonicalId = String(res?.data?.id || newEgg.id);
       const finalEgg: EggProduction = { ...newEgg, id: canonicalId };
       setEggProductions((prev) => {
-        const next = [finalEgg, ...prev];
+        const filtered = prev.filter((e) => String(e.id) !== String(finalEgg.id));
+        const next = [finalEgg, ...filtered];
         try {
           localStorage.setItem('greenova_eggs_v3', JSON.stringify(next));
         } catch {}
@@ -1051,6 +1052,7 @@ export default function App() {
       );
     } catch (err) {
       reportError(err, 'Failed to save egg production record.');
+      throw err;
     }
   };
 
@@ -1082,7 +1084,8 @@ export default function App() {
         trackingId: Number(res?.data?.id) || newFeed.trackingId,
       };
       setConsumptionLogs((prev) => {
-        const nextLogs = [canonicalFeed, ...prev];
+        const filtered = prev.filter((c) => String(c.id) !== String(canonicalFeed.id));
+        const nextLogs = [canonicalFeed, ...filtered];
         try {
           localStorage.setItem('greenova_feed_v4', JSON.stringify(nextLogs));
         } catch {}
@@ -1091,6 +1094,7 @@ export default function App() {
       triggerSavedRefresh(`Feed & water record logged for ${newFeed.flockName}.`);
     } catch (err) {
       reportError(err, 'Failed to save daily feed consumption record.');
+      throw err;
     }
   };
 
@@ -1179,20 +1183,24 @@ export default function App() {
         id: res?.data?.clientId || (res?.data?.id ? String(res.data.id) : newMort.id),
       };
       setMortalityLogs((prev) => {
-        const updatedMortLogs = [canonicalMort, ...prev];
+        const filtered = prev.filter((m) => String(m.id) !== String(canonicalMort.id));
+        const updatedMortLogs = [canonicalMort, ...filtered];
         try {
           localStorage.setItem('greenova_mortality_v2', JSON.stringify(updatedMortLogs));
         } catch {}
         return updatedMortLogs;
       });
-      setFlocks(updatedFlocks);
-      try {
-        localStorage.setItem('greenova_flocks', JSON.stringify(updatedFlocks));
-      } catch {}
+      if (!res?.data?.__deduplicated) {
+        setFlocks(updatedFlocks);
+        try {
+          localStorage.setItem('greenova_flocks', JSON.stringify(updatedFlocks));
+        } catch {}
+      }
 
       triggerSavedRefresh(`Mortality record logged for ${newMort.flockName}.`);
     } catch (err) {
       reportError(err, 'Failed to save mortality record.');
+      throw err;
     }
   };
 
@@ -2978,7 +2986,7 @@ export default function App() {
 
       {/* Database / API Mutation Error Banner */}
       {actionError && (
-        <div className="fixed bottom-6 right-6 z-[110] max-w-md bg-rose-950 text-white px-4 py-3 rounded-xl shadow-2xl border border-rose-700 flex items-start gap-2.5 text-xs">
+        <div className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-[110] max-w-sm md:max-w-md bg-rose-950 text-white px-4 py-3 rounded-xl shadow-2xl border border-rose-700 flex items-start gap-2.5 text-xs">
           <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
           <div className="flex-1">
             <div className="font-bold">Database Save Error</div>

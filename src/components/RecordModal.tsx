@@ -8,9 +8,9 @@ interface RecordModalProps {
   flocks: Flock[];
   isOpen: boolean;
   onClose: () => void;
-  onAddEgg: (egg: EggProduction) => void;
-  onAddFeed: (feed: FeedConsumption) => void;
-  onAddMortality: (mortality: MortalityLog) => void;
+  onAddEgg: (egg: EggProduction) => Promise<void> | void;
+  onAddFeed: (feed: FeedConsumption) => Promise<void> | void;
+  onAddMortality: (mortality: MortalityLog) => Promise<void> | void;
   onNavigateTab?: (tab: string) => void;
 }
 
@@ -27,6 +27,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [flockId, setFlockId] = useState('');
   const [recordDate, setRecordDate] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [pendingClientId, setPendingClientId] = useState<string>('');
 
   // Egg fields matching user screenshot & comprehensive poultry options
   const [cartons, setCartons] = useState<number | ''>(0);
@@ -55,6 +57,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     if (isOpen) {
       setFlockId('');
       setFormError(null);
+      setIsSaving(false);
+      setPendingClientId(`${type || 'rec'}-${Date.now()}`);
       const now = new Date();
       const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       setRecordDate(todayIso);
@@ -122,8 +126,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const feedKgComputed = Number(((Number(feedBags) || 0) * 50).toFixed(2));
   const feedGramsComputed = matchedFlock && birdCount > 0 ? ((feedKgComputed * 1000) / birdCount).toFixed(1) : '0.0';
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     setFormError(null);
 
     if (!recordDate) {
@@ -135,100 +140,112 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       return;
     }
 
-    if (type === 'egg') {
-      if (totalEggs <= 0) {
-        setFormError('Please enter egg production (at least 1 carton, tray, or egg). Zero production cannot be saved.');
-        return;
-      }
-      if (damaged === '' || Number(damaged) < 0) {
-        setFormError('Please enter Broken/Damaged Eggs count (enter 0 if none).');
-        return;
-      }
-      if (Number(damaged) > totalEggs) {
-        setFormError('Broken/Damaged Eggs cannot exceed Total Produced eggs.');
-        return;
-      }
-      if (!avgWeightGrams || Number(avgWeightGrams) <= 0) {
-        setFormError('Please enter Avg. Egg Weight (g) greater than 0.');
-        return;
-      }
-      if (!eggGrade) {
-        setFormError('Please select an Egg Grade.');
-        return;
+    const clientKey = pendingClientId || `${type}-${Date.now()}`;
+    if (!pendingClientId) setPendingClientId(clientKey);
+
+    try {
+      if (type === 'egg') {
+        if (totalEggs <= 0) {
+          setFormError('Please enter egg production (at least 1 carton, tray, or egg). Zero production cannot be saved.');
+          return;
+        }
+        if (damaged === '' || Number(damaged) < 0) {
+          setFormError('Please enter Broken/Damaged Eggs count (enter 0 if none).');
+          return;
+        }
+        if (Number(damaged) > totalEggs) {
+          setFormError('Broken/Damaged Eggs cannot exceed Total Produced eggs.');
+          return;
+        }
+        if (!avgWeightGrams || Number(avgWeightGrams) <= 0) {
+          setFormError('Please enter Avg. Egg Weight (g) greater than 0.');
+          return;
+        }
+        if (!eggGrade) {
+          setFormError('Please select an Egg Grade.');
+          return;
+        }
+
+        const newEggRecord: EggProduction = {
+          id: clientKey,
+          flockId: matchedFlock.id,
+          flockName: matchedFlock.name,
+          date: recordDate,
+          morningEggs: morning,
+          eveningEggs: evening,
+          totalEggs,
+          damagedEggs: Number(damaged) || 0,
+          cleanTrays,
+          layingRatePercent: Number(layingRate),
+          cartons: Number(cartons) || Math.floor(totalEggs / 360),
+          looseEggs: Number(looseEggs) || 0,
+          eggGrade,
+          avgWeightGrams: Number(avgWeightGrams),
+          notes: eggNotes.trim() || undefined,
+        };
+
+        setIsSaving(true);
+        await onAddEgg(newEggRecord);
+      } else if (type === 'feed') {
+        if (!feedType.trim()) {
+          setFormError('Please enter the Feed Formulation / Brand.');
+          return;
+        }
+        if (!feedBags || Number(feedBags) <= 0) {
+          setFormError('Please enter Number of Feed Bags greater than 0 (1 Bag = 50 Kg).');
+          return;
+        }
+        if (waterLiters === '' || Number(waterLiters) <= 0) {
+          setFormError('Please enter Water Intake (Liters) greater than 0.');
+          return;
+        }
+
+        const fBirdCount = matchedFlock.currentCount || 25000;
+        const bags = Number(feedBags);
+        const qtyKg = Number((bags * 50).toFixed(2));
+        const gramsPerBird = Number(((qtyKg * 1000) / fBirdCount).toFixed(1));
+        setIsSaving(true);
+        await onAddFeed({
+          id: clientKey,
+          flockId: matchedFlock.id,
+          flockName: matchedFlock.name,
+          date: recordDate,
+          feedType: feedType.trim(),
+          feedQuantityKg: qtyKg,
+          bags: Math.round(bags),
+          gramsPerBird: isNaN(gramsPerBird) ? 118 : gramsPerBird,
+          waterIntakeLiters: Number(waterLiters),
+          fcrEstimate: 1.95,
+        });
+      } else if (type === 'mortality') {
+        if (!deaths || Number(deaths) < 1) {
+          setFormError('Please enter Number of Deaths (at least 1).');
+          return;
+        }
+        if (!cause.trim()) {
+          setFormError('Please enter the Cause of Death / Finding.');
+          return;
+        }
+
+        setIsSaving(true);
+        await onAddMortality({
+          id: clientKey,
+          flockId: matchedFlock.id,
+          flockName: matchedFlock.name,
+          date: recordDate,
+          count: Number(deaths),
+          cause: cause.trim(),
+          symptoms: symptoms.trim(),
+          recordedBy: 'Shift Supervisor',
+        });
       }
 
-      const newEggRecord: EggProduction = {
-        id: `egg-${Date.now()}`,
-        flockId: matchedFlock.id,
-        flockName: matchedFlock.name,
-        date: recordDate,
-        morningEggs: morning,
-        eveningEggs: evening,
-        totalEggs,
-        damagedEggs: Number(damaged) || 0,
-        cleanTrays,
-        layingRatePercent: Number(layingRate),
-        cartons: Number(cartons) || Math.floor(totalEggs / 360),
-        looseEggs: Number(looseEggs) || 0,
-        eggGrade,
-        avgWeightGrams: Number(avgWeightGrams),
-        notes: eggNotes.trim() || undefined,
-      };
-
-      onAddEgg(newEggRecord);
-    } else if (type === 'feed') {
-      if (!feedType.trim()) {
-        setFormError('Please enter the Feed Formulation / Brand.');
-        return;
-      }
-      if (!feedBags || Number(feedBags) <= 0) {
-        setFormError('Please enter Number of Feed Bags greater than 0 (1 Bag = 50 Kg).');
-        return;
-      }
-      if (waterLiters === '' || Number(waterLiters) <= 0) {
-        setFormError('Please enter Water Intake (Liters) greater than 0.');
-        return;
-      }
-
-      const fBirdCount = matchedFlock.currentCount || 25000;
-      const bags = Number(feedBags);
-      const qtyKg = Number((bags * 50).toFixed(2));
-      const gramsPerBird = Number(((qtyKg * 1000) / fBirdCount).toFixed(1));
-      onAddFeed({
-        id: `feed-${Date.now()}`,
-        flockId: matchedFlock.id,
-        flockName: matchedFlock.name,
-        date: recordDate,
-        feedType: feedType.trim(),
-        feedQuantityKg: qtyKg,
-        bags: Math.round(bags),
-        gramsPerBird: isNaN(gramsPerBird) ? 118 : gramsPerBird,
-        waterIntakeLiters: Number(waterLiters),
-        fcrEstimate: 1.95,
-      });
-    } else if (type === 'mortality') {
-      if (!deaths || Number(deaths) < 1) {
-        setFormError('Please enter Number of Deaths (at least 1).');
-        return;
-      }
-      if (!cause.trim()) {
-        setFormError('Please enter the Cause of Death / Finding.');
-        return;
-      }
-
-      onAddMortality({
-        id: `mort-${Date.now()}`,
-        flockId: matchedFlock.id,
-        flockName: matchedFlock.name,
-        date: recordDate,
-        count: Number(deaths),
-        cause: cause.trim(),
-        symptoms: symptoms.trim(),
-        recordedBy: 'Shift Supervisor',
-      });
+      onClose();
+    } catch (err: any) {
+      setFormError(err?.message || 'Unable to save record. Please check your connection and try again.');
+    } finally {
+      setIsSaving(false);
     }
-
-    onClose();
   };
 
   return (
@@ -580,16 +597,18 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   <div className="flex items-center justify-end space-x-3">
                     <button
                       type="button"
+                      disabled={isSaving}
                       onClick={onClose}
-                      className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                      className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
-                      className="px-7 py-2.5 bg-[#8fad8e] hover:bg-[#7ba07a] text-white font-bold rounded-xl text-xs sm:text-sm shadow-xs transition-colors cursor-pointer"
+                      disabled={isSaving}
+                      className="px-7 py-2.5 bg-[#4c8452] hover:bg-[#3e6f43] disabled:opacity-60 text-white font-bold rounded-xl text-xs sm:text-sm shadow-xs transition-colors cursor-pointer"
                     >
-                      Save Production
+                      {isSaving ? 'Saving to Database...' : 'Save Production'}
                     </button>
                   </div>
 
@@ -728,11 +747,11 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 </div>
 
                 <div className="flex justify-end space-x-2.5 pt-4 border-t border-slate-100">
-                  <UIButton type="button" variant="secondary" onClick={onClose}>
+                  <UIButton type="button" variant="secondary" disabled={isSaving} onClick={onClose}>
                     Cancel
                   </UIButton>
-                  <UIButton type="submit" variant="amber" icon={Wheat}>
-                    Save Feed Record
+                  <UIButton type="submit" variant="amber" icon={Wheat} disabled={isSaving}>
+                    {isSaving ? 'Saving...' : 'Save Feed Record'}
                   </UIButton>
                 </div>
               </>
@@ -813,11 +832,11 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 />
 
                 <div className="flex justify-end space-x-2.5 pt-4 border-t border-slate-100">
-                  <UIButton type="button" variant="secondary" onClick={onClose}>
+                  <UIButton type="button" variant="secondary" disabled={isSaving} onClick={onClose}>
                     Cancel
                   </UIButton>
-                  <UIButton type="submit" variant="danger" icon={HeartPulse}>
-                    Save Mortality Log
+                  <UIButton type="submit" variant="danger" icon={HeartPulse} disabled={isSaving}>
+                    {isSaving ? 'Saving...' : 'Save Mortality Log'}
                   </UIButton>
                 </div>
               </>

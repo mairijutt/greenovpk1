@@ -824,7 +824,12 @@ apiRouter.get(
 apiRouter.post(
   ['/daily-consumption', '/daily-consumptions'],
   asyncHandler(async (req, res) => {
-    const saved = await upsertConsumption(req.body || {});
+    const perms = getRolePermissions(req.authUser?.role);
+    const rawBody = req.body || {};
+    const payload = perms.canEdit
+      ? rawBody
+      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(rawBody);
+    const saved = await upsertConsumption(payload, undefined, { createOnly: !perms.canEdit });
     res.json({ message: 'success', data: saved });
   })
 );
@@ -882,11 +887,15 @@ apiRouter.get(
 apiRouter.post(
   '/bird-health',
   asyncHandler(async (req, res) => {
+    const perms = getRolePermissions(req.authUser?.role);
     const body = req.body || {};
-    const saved = await upsertBirdHealth(body);
+    const payload = perms.canEdit
+      ? body
+      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(body);
+    const saved = await upsertBirdHealth(payload, undefined, { createOnly: !perms.canEdit });
     const fid = flockIdFromInput(body.flockId, body.flockName);
 
-    if (!body.skipFlockAdjust) {
+    if (!saved?.__deduplicated && !body.skipFlockAdjust) {
       if (body.flockTotalBirds !== undefined && body.flockMortality !== undefined) {
         await pool.query(
           'UPDATE public."Flock" SET "totalBirds" = $1, mortality = $2, "updatedAt" = NOW() WHERE id = $3',
@@ -1009,7 +1018,12 @@ apiRouter.get(
 apiRouter.post(
   ['/egg-production', '/egg-productions'],
   asyncHandler(async (req, res) => {
-    const saved = await upsertEggProduction(req.body || {});
+    const perms = getRolePermissions(req.authUser?.role);
+    const rawBody = req.body || {};
+    const payload = perms.canEdit
+      ? rawBody
+      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(rawBody);
+    const saved = await upsertEggProduction(payload, undefined, { createOnly: !perms.canEdit });
     res.json({ message: 'success', data: saved });
   })
 );
@@ -1175,17 +1189,22 @@ apiRouter.get(
 apiRouter.post(
   '/stocks',
   asyncHandler(async (req, res) => {
+    const perms = getRolePermissions(req.authUser?.role);
     const canFinancial = isFinancialAllowed(req);
+    const rawBody = req.body || {};
+    const baseBody = perms.canEdit
+      ? rawBody
+      : (({ id: _id, trackingId: _tid, ...rest }) => rest)(rawBody);
     const payload = canFinancial
-      ? req.body || {}
+      ? baseBody
       : {
-          ...(req.body || {}),
+          ...baseBody,
           amount: 0,
           amountPaid: 0,
           paymentType: 'CASH',
           skipExpenseSync: true,
         };
-    const saved = await upsertStock(payload);
+    const saved = await upsertStock(payload, undefined, { createOnly: !perms.canEdit });
     res.json({ message: 'success', data: canFinancial ? saved : maskStockFinancials(saved) });
   })
 );

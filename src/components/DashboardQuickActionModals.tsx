@@ -25,6 +25,7 @@ import { liveStockRecords, StockRecord } from '../data/liveStocks.ts';
 import { BankFormModal } from './BankFormModal.tsx';
 import { UIButton, UIInput, UISelect, UITextarea } from './ui';
 import { apiFetch } from '../services/api.ts';
+import { readAttachmentWithCompression } from '../utils/imageCompress.ts';
 
 const getTodayDateStr = () => {
   const now = new Date();
@@ -87,6 +88,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
   const [attachmentName, setAttachmentName] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [pendingClientId, setPendingClientId] = useState<string>('');
 
   const totalEggs = Math.max(
     0,
@@ -136,6 +138,7 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
       setAttachmentData(null);
       setAttachmentName('');
       setFormError(null);
+      setPendingClientId(`${initialType === 'Income' ? 'inc' : 'exp'}-${Date.now()}`);
     }
   }, [isOpen, initialType]);
 
@@ -205,20 +208,17 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
     setUnitPrice(qty > 0 && amtNum > 0 ? Number((amtNum / qty).toFixed(2)) : 0);
   };
 
-  const handleAttachmentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAttachmentChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      setFormError('File size exceeds 3MB limit.');
-      return;
-    }
     setFormError(null);
-    setAttachmentName(file.name);
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setAttachmentData(reader.result as string);
-    };
-    reader.readAsDataURL(file);
+    try {
+      const { name, data } = await readAttachmentWithCompression(file, 3);
+      setAttachmentName(name);
+      setAttachmentData(data);
+    } catch (err: any) {
+      setFormError(err?.message || 'Failed to read attachment file.');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -342,8 +342,11 @@ export const DashboardTransactionModal: React.FC<DashboardTransactionModalProps>
         : Number((numAmt / finalQty).toFixed(2))
       : undefined;
 
+    const recordClientId = pendingClientId || `${isSale ? 'inc' : 'exp'}-${Date.now()}`;
+    if (!pendingClientId) setPendingClientId(recordClientId);
+
     const record: FinancialRecord = {
-      id: `${isSale ? 'inc' : 'exp'}-${Date.now()}`,
+      id: recordClientId,
       trackingId: Number(trackingId),
       type: initialType,
       category: effectiveHead,
@@ -1104,6 +1107,7 @@ export const DashboardStockModal: React.FC<DashboardStockModalProps> = ({
   const [attachmentData, setAttachmentData] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [pendingClientId, setPendingClientId] = useState<string>('');
 
   useEffect(() => {
     if (isOpen) {
@@ -1119,6 +1123,7 @@ export const DashboardStockModal: React.FC<DashboardStockModalProps> = ({
       setAttachmentName('');
       setAttachmentData(null);
       setFormError(null);
+      setPendingClientId(`stk-${Date.now()}`);
     }
   }, [isOpen]);
 
@@ -1139,20 +1144,16 @@ export const DashboardStockModal: React.FC<DashboardStockModalProps> = ({
     }
   };
 
-  const handleAttachmentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAttachmentChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        setFormError('File size exceeds 3MB limit.');
-        return;
-      }
-      setFormError(null);
-      setAttachmentName(file.name);
-      const reader = new FileReader();
-      reader.onload = () => {
-        setAttachmentData(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    setFormError(null);
+    try {
+      const { name, data } = await readAttachmentWithCompression(file, 3);
+      setAttachmentName(name);
+      setAttachmentData(data);
+    } catch (err: any) {
+      setFormError(err?.message || 'Failed to read attachment file.');
     }
   };
 
@@ -1209,7 +1210,8 @@ export const DashboardStockModal: React.FC<DashboardStockModalProps> = ({
     const payMode = canViewFinancials ? formPaymentType.toUpperCase() : 'CASH';
     const maxTracking = existingStocks.reduce((max, r) => Math.max(max, r.trackingId || 0), 0);
     const flockId = formFlock === 'Unit 2' ? '9' : formFlock === 'Unit 3' ? '10' : '8';
-    const clientId = `stk-${Date.now()}`;
+    const clientId = pendingClientId || `stk-${Date.now()}`;
+    if (!pendingClientId) setPendingClientId(clientId);
 
     try {
       const res = await apiFetch('/api/stocks', {

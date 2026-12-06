@@ -6,6 +6,8 @@ import path from 'path';
 
 const app = express();
 const httpServer = createHttpServer(app);
+httpServer.keepAliveTimeout = 65000;
+httpServer.headersTimeout = 66000;
 const port = parseInt(process.env.PORT || '3000', 10);
 
 app.use(express.json({ limit: '15mb' }));

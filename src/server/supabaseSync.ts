@@ -1081,7 +1081,11 @@ export async function fetchAllEggProductions() {
   });
 }
 
-export async function upsertEggProduction(prod: any, explicitId?: number | string) {
+export async function upsertEggProduction(
+  prod: any,
+  explicitId?: number | string,
+  options?: { createOnly?: boolean }
+) {
   const validGrades = new Set(['started', 'medium', 'standard', 'jumbo']);
   const clientId =
     prod.clientId ||
@@ -1094,11 +1098,33 @@ export async function upsertEggProduction(prod: any, explicitId?: number | strin
     const found = await pool.query('SELECT * FROM public."EggProduction" WHERE "clientId" = $1 LIMIT 1', [clientId]);
     if (found.rows[0]) {
       prev = found.rows[0];
+      if (options?.createOnly) {
+        const reqFid = flockIdFromInput(prod.flockId, prod.flockName);
+        const reqTotal = Number(prod.totalEggs ?? 0);
+        const reqBroken = Number(prod.brokenEggs ?? prod.damagedEggs ?? 0);
+        if (
+          Number(prev.flockId) === reqFid &&
+          Number(prev.totalEggs) === reqTotal &&
+          Number(prev.brokenEggs) === reqBroken
+        ) {
+          return { ...prev, __deduplicated: true };
+        }
+        throw new CreateOnlyConflictError(
+          'Forbidden: Only Super Administrators can modify existing egg production records.'
+        );
+      }
       targetId = prev.id;
     }
   } else if (targetId > 0) {
     const prevRes = await pool.query('SELECT * FROM public."EggProduction" WHERE id = $1 LIMIT 1', [targetId]);
-    prev = prevRes.rows[0] || {};
+    if (prevRes.rows[0]) {
+      if (options?.createOnly) {
+        throw new CreateOnlyConflictError(
+          'Forbidden: Only Super Administrators can modify existing egg production records.'
+        );
+      }
+      prev = prevRes.rows[0];
+    }
   }
 
   const merged = { ...prev, ...prod };
@@ -1369,6 +1395,18 @@ export async function upsertExpense(
 
   if (prev) {
     if (options?.createOnly) {
+      const reqHead = normalizeExpenseHead(exp.head || exp.expenseHead || exp.category || prev.head);
+      const reqFid = flockIdFromInput(exp.flockId ?? prev.flockId, exp.flockName);
+      const reqCost = Number(exp.expenseCost ?? exp.amount ?? exp.cost ?? prev.expense_cost ?? 0);
+      if (
+        !explicitId &&
+        clientId &&
+        String(prev.head) === reqHead &&
+        Number(prev.flockId) === reqFid &&
+        Math.abs(Number(prev.expense_cost || 0) - reqCost) < 0.01
+      ) {
+        return { ...prev, __deduplicated: true };
+      }
       throw new CreateOnlyConflictError(
         'Forbidden: Only Super Administrators can modify existing expense records.'
       );
@@ -1560,12 +1598,25 @@ export async function upsertSale(
     const key = String(clientId || explicitId);
     const found = await pool.query('SELECT * FROM public."Sale" WHERE "clientId" = $1 LIMIT 1', [key]);
     if (found.rows[0]) {
+      const existing = found.rows[0];
       if (options?.createOnly) {
+        const reqFid = flockIdFromInput(sale.flockId ?? existing.flockId, sale.flockName);
+        const reqItems = Math.round(Number(sale.itemsSold ?? sale.quantity ?? existing.itemsSold ?? 0));
+        const reqAmt = Number(sale.totalAmount ?? sale.amount ?? existing.totalAmount ?? 0);
+        if (
+          !explicitId &&
+          clientId &&
+          Number(existing.flockId) === reqFid &&
+          Math.round(Number(existing.itemsSold || 0)) === reqItems &&
+          Math.abs(Number(existing.totalAmount || 0) - reqAmt) < 0.01
+        ) {
+          return { ...existing, __deduplicated: true };
+        }
         throw new CreateOnlyConflictError(
           'Forbidden: Only Super Administrators can modify existing sale records.'
         );
       }
-      prev = found.rows[0];
+      prev = existing;
       targetId = prev.id;
     }
   } else if (targetId > 0) {
@@ -1740,7 +1791,11 @@ export async function fetchAllStocks() {
   });
 }
 
-export async function upsertStock(stock: any, explicitId?: number | string) {
+export async function upsertStock(
+  stock: any,
+  explicitId?: number | string,
+  options?: { createOnly?: boolean }
+) {
   const clientId =
     stock.clientId ||
     (explicitId !== undefined && safePgInt(explicitId) === 0 ? String(explicitId) : null) ||
@@ -1757,12 +1812,39 @@ export async function upsertStock(stock: any, explicitId?: number | string) {
       const key = String(clientId || explicitId);
       const found = await client.query('SELECT * FROM public."Stock" WHERE "clientId" = $1 LIMIT 1', [key]);
       if (found.rows[0]) {
-        prev = found.rows[0];
+        const existing = found.rows[0];
+        if (options?.createOnly) {
+          const rawHead = String(stock.head || existing.head || 'FEED').toUpperCase().trim();
+          const reqHead = VALID_STOCK_HEADS.has(rawHead) ? rawHead : 'OTHER';
+          const reqQty = Math.round(Number(stock.quantity ?? stock.bags ?? existing.quantity ?? 0));
+          const reqFid = flockIdFromInput(stock.flockId ?? existing.flockId, stock.flockName);
+          if (
+            !explicitId &&
+            clientId &&
+            String(existing.head) === reqHead &&
+            Number(existing.flockId) === reqFid &&
+            Math.round(Number(existing.quantity || 0)) === reqQty
+          ) {
+            await client.query('ROLLBACK');
+            return { ...existing, __deduplicated: true };
+          }
+          throw new CreateOnlyConflictError(
+            'Forbidden: Only Super Administrators can modify existing stock records.'
+          );
+        }
+        prev = existing;
         targetId = prev.id;
       }
     } else if (targetId > 0) {
       const found = await client.query('SELECT * FROM public."Stock" WHERE id = $1 LIMIT 1', [targetId]);
-      if (found.rows[0]) prev = found.rows[0];
+      if (found.rows[0]) {
+        if (options?.createOnly) {
+          throw new CreateOnlyConflictError(
+            'Forbidden: Only Super Administrators can modify existing stock records.'
+          );
+        }
+        prev = found.rows[0];
+      }
     }
 
     const rawHead = String(stock.head || prev.head || 'FEED').toUpperCase().trim();
@@ -2043,7 +2125,11 @@ export async function fetchAllConsumptions() {
   });
 }
 
-export async function upsertConsumption(c: any, explicitId?: number | string) {
+export async function upsertConsumption(
+  c: any,
+  explicitId?: number | string,
+  options?: { createOnly?: boolean }
+) {
   const clientId =
     c.clientId ||
     (explicitId !== undefined && safePgInt(explicitId) === 0 ? String(explicitId) : null) ||
@@ -2056,12 +2142,32 @@ export async function upsertConsumption(c: any, explicitId?: number | string) {
     const key = String(clientId || explicitId);
     const found = await pool.query('SELECT * FROM public."DailyConsumption" WHERE "clientId" = $1 LIMIT 1', [key]);
     if (found.rows[0]) {
-      prev = found.rows[0];
+      const existing = found.rows[0];
+      if (options?.createOnly) {
+        const reqFid = flockIdFromInput(c.flockId ?? existing.flockId, c.flockName);
+        const reqBags = Math.round(
+          Number(c.bags ?? c.feedConsumed ?? (c.feedQuantityKg !== undefined ? Number(c.feedQuantityKg) / 50 : existing.bags ?? 0))
+        );
+        if (!explicitId && clientId && Number(existing.flockId) === reqFid && Number(existing.bags || 0) === reqBags) {
+          return { ...existing, __deduplicated: true };
+        }
+        throw new CreateOnlyConflictError(
+          'Forbidden: Only Super Administrators can modify existing consumption records.'
+        );
+      }
+      prev = existing;
       targetId = prev.id;
     }
   } else if (targetId > 0) {
     const found = await pool.query('SELECT * FROM public."DailyConsumption" WHERE id = $1 LIMIT 1', [targetId]);
-    if (found.rows[0]) prev = found.rows[0];
+    if (found.rows[0]) {
+      if (options?.createOnly) {
+        throw new CreateOnlyConflictError(
+          'Forbidden: Only Super Administrators can modify existing consumption records.'
+        );
+      }
+      prev = found.rows[0];
+    }
   }
 
   const fid = flockIdFromInput(c.flockId ?? prev.flockId, c.flockName);
@@ -2142,7 +2248,11 @@ export async function fetchAllBirdHealth() {
   });
 }
 
-export async function upsertBirdHealth(h: any, explicitId?: number | string) {
+export async function upsertBirdHealth(
+  h: any,
+  explicitId?: number | string,
+  options?: { createOnly?: boolean }
+) {
   const clientId =
     h.clientId ||
     (explicitId !== undefined && safePgInt(explicitId) === 0 ? String(explicitId) : null) ||
@@ -2155,12 +2265,30 @@ export async function upsertBirdHealth(h: any, explicitId?: number | string) {
     const key = String(clientId || explicitId);
     const found = await pool.query('SELECT * FROM public."BirdHealth" WHERE "clientId" = $1 LIMIT 1', [key]);
     if (found.rows[0]) {
-      prev = found.rows[0];
+      const existing = found.rows[0];
+      if (options?.createOnly) {
+        const reqFid = flockIdFromInput(h.flockId ?? existing.flockId, h.flockName);
+        const reqMort = Number(h.mortality ?? h.count ?? existing.mortality ?? 0);
+        if (!explicitId && clientId && Number(existing.flockId) === reqFid && Number(existing.mortality || 0) === reqMort) {
+          return { ...existing, __deduplicated: true };
+        }
+        throw new CreateOnlyConflictError(
+          'Forbidden: Only Super Administrators can modify existing bird health records.'
+        );
+      }
+      prev = existing;
       targetId = prev.id;
     }
   } else if (targetId > 0) {
     const found = await pool.query('SELECT * FROM public."BirdHealth" WHERE id = $1 LIMIT 1', [targetId]);
-    if (found.rows[0]) prev = found.rows[0];
+    if (found.rows[0]) {
+      if (options?.createOnly) {
+        throw new CreateOnlyConflictError(
+          'Forbidden: Only Super Administrators can modify existing bird health records.'
+        );
+      }
+      prev = found.rows[0];
+    }
   }
 
   const fid = flockIdFromInput(h.flockId ?? prev.flockId, h.flockName);

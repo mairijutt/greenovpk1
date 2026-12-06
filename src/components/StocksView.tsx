@@ -36,6 +36,7 @@ import { liveStockRecords, StockRecord } from '../data/liveStocks.ts';
 import { getInitialUrlFilters } from '../utils/urlFilters.ts';
 import { apiFetch } from '../services/api.ts';
 import { downloadRecordsCSV, downloadRecordsPDF } from '../utils/exportRecords.ts';
+import { readAttachmentWithCompression } from '../utils/imageCompress.ts';
 
 const STOCK_HEADS = ['FEED', 'MEDICINE', 'VACCINE', 'EQUIPMENT', 'OTHER'] as const;
 type StockHead = (typeof STOCK_HEADS)[number];
@@ -150,6 +151,7 @@ export const StocksView: React.FC<StocksViewProps> = ({
   const [confirmDeleteStockId, setConfirmDeleteStockId] = useState<string | null>(null);
   const [viewingStock, setViewingStock] = useState<StockRecord | null>(null);
   const [isSavingStock, setIsSavingStock] = useState(false);
+  const [pendingClientId, setPendingClientId] = useState<string>('');
 
   // Apply incoming navigation focus (e.g., "Go to Stocks" from Expenses guard popup)
   useEffect(() => {
@@ -444,20 +446,16 @@ export const StocksView: React.FC<StocksViewProps> = ({
     setFormError(null);
   };
 
-  const handleAttachmentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAttachmentChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        setFormError('Attachment exceeds 3MB size limit.');
-        return;
-      }
-      setFormError(null);
-      setAttachmentName(file.name);
-      const reader = new FileReader();
-      reader.onload = () => {
-        setAttachmentData(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    setFormError(null);
+    try {
+      const { name, data } = await readAttachmentWithCompression(file, 3);
+      setAttachmentName(name);
+      setAttachmentData(data);
+    } catch (err: any) {
+      setFormError(err?.message || 'Failed to read attachment file.');
     }
   };
 
@@ -506,7 +504,8 @@ export const StocksView: React.FC<StocksViewProps> = ({
     const paymentLabel = canViewFinancials ? formPaymentType.toUpperCase() : 'N/A';
     const maxTracking = allStockRecords.reduce((max, r) => Math.max(max, r.trackingId || 0), 0);
     const flockId = formFlock === 'Unit 2' ? '9' : formFlock === 'Unit 3' ? '10' : '8';
-    const clientId = `stk-${Date.now()}`;
+    const clientId = pendingClientId || `stk-${Date.now()}`;
+    if (!pendingClientId) setPendingClientId(clientId);
 
     try {
       const res = await apiFetch('/api/stocks', {
@@ -553,8 +552,9 @@ export const StocksView: React.FC<StocksViewProps> = ({
         attachment: attachmentData || null,
       };
 
-      const updated = [newRecord, ...allStockRecords];
+      const updated = [newRecord, ...allStockRecords.filter((r) => String(r.id) !== String(newRecord.id))];
       setAllStockRecords(updated);
+      setPendingClientId('');
       if (canViewFinancials) {
         try {
           localStorage.setItem('greenova_stocks_v2', JSON.stringify(updated));
