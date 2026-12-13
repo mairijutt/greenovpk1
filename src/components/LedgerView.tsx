@@ -35,6 +35,7 @@ import {
   PartnerProfile,
 } from '../types/farm';
 import { downloadRecordsCSV, downloadRecordsPDF } from '../utils/exportRecords';
+import { DateRangePickerBar, DatePreset } from './ui';
 
 interface LedgerViewProps {
   flocks: Flock[];
@@ -105,6 +106,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [feedSearch, setFeedSearch] = useState('');
   const [feedStartDate, setFeedStartDate] = useState('');
   const [feedEndDate, setFeedEndDate] = useState('');
+  const [feedDatePreset, setFeedDatePreset] = useState<DatePreset>('all');
   const [feedSortDesc, setFeedSortDesc] = useState(false);
   const [feedPage, setFeedPage] = useState(1);
   const [feedPageSize, setFeedPageSize] = useState(10);
@@ -178,6 +180,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [partnerSearch, setPartnerSearch] = useState('');
   const [partnerStartDate, setPartnerStartDate] = useState('');
   const [partnerEndDate, setPartnerEndDate] = useState('');
+  const [partnerDatePreset, setPartnerDatePreset] = useState<DatePreset>('all');
   const [partnerPage, setPartnerPage] = useState(1);
   const [partnerPageSize, setPartnerPageSize] = useState(10);
 
@@ -236,6 +239,89 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const getFlockName = (fid: string) =>
     unitOptions.find((u) => u.id === String(fid))?.name ||
     (String(fid) === '9' ? 'Unit 2' : String(fid) === '10' ? 'Unit 3' : 'Unit 1');
+
+  const getLocalTodayStr = () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const feedAvailableYears = useMemo(() => {
+    const years = new Set<string>(['2025', '2026', String(new Date().getFullYear())]);
+    feedLedger.forEach((e) => {
+      const yr = String(e.date || '').slice(0, 4);
+      if (/^\d{4}$/.test(yr)) years.add(yr);
+    });
+    return Array.from(years).sort().reverse();
+  }, [feedLedger]);
+
+  const partnerAvailableYears = useMemo(() => {
+    const years = new Set<string>(['2025', '2026', String(new Date().getFullYear())]);
+    partnerLedger.forEach((e) => {
+      const yr = String(e.date || '').slice(0, 4);
+      if (/^\d{4}$/.test(yr)) years.add(yr);
+    });
+    return Array.from(years).sort().reverse();
+  }, [partnerLedger]);
+
+  const handleFeedPresetChange = (selectedPreset: DatePreset) => {
+    setFeedDatePreset(selectedPreset);
+    if (selectedPreset === 'all') {
+      setFeedStartDate('');
+      setFeedEndDate('');
+    } else if (selectedPreset === 'today') {
+      const todayStr = getLocalTodayStr();
+      setFeedStartDate(todayStr);
+      setFeedEndDate(todayStr);
+    } else if (selectedPreset === '30d') {
+      const todayStr = getLocalTodayStr();
+      const ref = new Date(todayStr);
+      const prior = new Date(ref);
+      prior.setDate(prior.getDate() - 30);
+      setFeedStartDate(prior.toISOString().split('T')[0]);
+      setFeedEndDate(todayStr);
+    }
+  };
+
+  const handleFeedResetFilters = () => {
+    setFeedStartDate('');
+    setFeedEndDate('');
+    setFeedDatePreset('all');
+    setFeedSearch('');
+    setSelectedUnit('all');
+    setBasisFilter('all');
+    setFeedPage(1);
+  };
+
+  const handlePartnerPresetChange = (selectedPreset: DatePreset) => {
+    setPartnerDatePreset(selectedPreset);
+    if (selectedPreset === 'all') {
+      setPartnerStartDate('');
+      setPartnerEndDate('');
+    } else if (selectedPreset === 'today') {
+      const todayStr = getLocalTodayStr();
+      setPartnerStartDate(todayStr);
+      setPartnerEndDate(todayStr);
+    } else if (selectedPreset === '30d') {
+      const todayStr = getLocalTodayStr();
+      const ref = new Date(todayStr);
+      const prior = new Date(ref);
+      prior.setDate(prior.getDate() - 30);
+      setPartnerStartDate(prior.toISOString().split('T')[0]);
+      setPartnerEndDate(todayStr);
+    }
+  };
+
+  const handlePartnerResetFilters = () => {
+    setPartnerStartDate('');
+    setPartnerEndDate('');
+    setPartnerDatePreset('all');
+    setPartnerSearch('');
+    setPartnerTypeFilter('all');
+    setPartnerPage(1);
+  };
 
   // ---------- FEED LEDGER CALCULATIONS ----------
   const distributorSummaries = useMemo(() => {
@@ -1228,9 +1314,25 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             </div>
           </div>
 
+          {/* Date Picker Bar with Month & Year Selectors */}
+          <DateRangePickerBar
+            showFarmSelector={false}
+            showFlockSelector={false}
+            fromDate={feedStartDate}
+            toDate={feedEndDate}
+            onDateChange={(from, to) => {
+              setFeedStartDate(from);
+              setFeedEndDate(to);
+            }}
+            availableYears={feedAvailableYears}
+            activePreset={feedDatePreset}
+            onPresetChange={handleFeedPresetChange}
+            onReset={handleFeedResetFilters}
+          />
+
           {/* Filters & Actions Bar */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-end">
               <div className="lg:col-span-2">
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">
                   Search Ledger
@@ -1284,26 +1386,6 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   <option value="Cash">Cash / Freight</option>
                   <option value="Payment">Bank / Cash Payment</option>
                 </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">From Date</label>
-                <input
-                  type="date"
-                  value={feedStartDate}
-                  onChange={(e) => setFeedStartDate(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900 font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-600"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">To Date</label>
-                <input
-                  type="date"
-                  value={feedEndDate}
-                  onChange={(e) => setFeedEndDate(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900 font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-600"
-                />
               </div>
             </div>
 
@@ -1772,10 +1854,26 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             )}
           </div>
 
+          {/* Date Picker Bar with Month & Year Selectors */}
+          <DateRangePickerBar
+            showFarmSelector={false}
+            showFlockSelector={false}
+            fromDate={partnerStartDate}
+            toDate={partnerEndDate}
+            onDateChange={(from, to) => {
+              setPartnerStartDate(from);
+              setPartnerEndDate(to);
+            }}
+            availableYears={partnerAvailableYears}
+            activePreset={partnerDatePreset}
+            onPresetChange={handlePartnerPresetChange}
+            onReset={handlePartnerResetFilters}
+          />
+
           {/* Partner Ledger Filters & Statement Table */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
-              <div className="lg:col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+              <div className="sm:col-span-2">
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">
                   Search Partner Ledger
                 </label>
@@ -1804,26 +1902,6 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   <option value="cash_in">Cash In (Paid to Business)</option>
                   <option value="cash_out">Cash Out (Received by Partner)</option>
                 </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">From Date</label>
-                <input
-                  type="date"
-                  value={partnerStartDate}
-                  onChange={(e) => setPartnerStartDate(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900 font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-600"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">To Date</label>
-                <input
-                  type="date"
-                  value={partnerEndDate}
-                  onChange={(e) => setPartnerEndDate(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900 font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-600"
-                />
               </div>
             </div>
 
