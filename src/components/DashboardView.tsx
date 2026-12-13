@@ -1034,7 +1034,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div>
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-500 group-hover:text-emerald-700 transition-colors">
-                  {preset === 'today' ? "Today's Sales Revenue" : 'Period Sales Revenue'}
+                  {preset === 'today' ? "Today's Sales Revenue" : 'Sales Revenue'}
                 </span>
                 <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700 group-hover:bg-emerald-600 group-hover:text-white transition-colors flex items-center gap-1">
                   <DollarSign className="w-5 h-5" />
@@ -1070,7 +1070,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div>
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-500 group-hover:text-rose-600 transition-colors">
-                  {preset === 'today' ? "Today's Expense" : 'Period Farm Expenses'}
+                  {preset === 'today' ? "Today's Expense" : 'Farm Expenses'}
                 </span>
                 <div className="p-2 rounded-xl bg-rose-50 text-rose-600 group-hover:bg-rose-600 group-hover:text-white transition-colors flex items-center gap-1">
                   <CreditCard className="w-5 h-5" />
@@ -1106,7 +1106,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div>
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-500 group-hover:text-amber-700 transition-colors">
-                  {preset === 'today' ? "Today's Net Balance" : 'Net Operating Position'}
+                  {preset === 'today' ? "Today's Gross Profit/Loss" : 'Gross Profit/Loss'}
                 </span>
                 <div className={`p-2 rounded-xl transition-colors flex items-center gap-1 ${
                   dynamicFinance.isProfit

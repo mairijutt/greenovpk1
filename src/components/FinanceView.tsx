@@ -25,7 +25,6 @@ import {
   BarChart2,
   Calendar,
   Info,
-  Wheat,
   Edit,
   Eye,
   CheckCircle2,
@@ -599,36 +598,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       allCount,
     };
   }, [flocks, selectedUnit]);
-
-  // Dynamic Per Bird Feed Consumption metrics based on selected unit
-  const perBirdFeedConsumption = useMemo(() => {
-    if (selectedUnit === 'Unit 1') {
-      return {
-        intake: '117 g / day',
-        fcr: '1.48 FCR',
-        subtext: `58 bags/day • 27.8 kg/bird (${activeBirdsStats.unit1Count.toLocaleString()} birds)`,
-      };
-    }
-    if (selectedUnit === 'Unit 2') {
-      return {
-        intake: '118 g / day',
-        fcr: '1.49 FCR',
-        subtext: `75 bags/day • 28.5 kg/bird (${activeBirdsStats.unit2Count.toLocaleString()} birds)`,
-      };
-    }
-    if (selectedUnit === 'Unit 3') {
-      return {
-        intake: '123 g / day',
-        fcr: '1.47 FCR',
-        subtext: `62 bags/day • 29.1 kg/bird (${activeBirdsStats.unit3Count.toLocaleString()} birds)`,
-      };
-    }
-    return {
-      intake: '118 g / day',
-      fcr: '1.48 FCR',
-      subtext: `195 bags/day • 28.3 kg/bird (${activeBirdsStats.allCount.toLocaleString()} birds)`,
-    };
-  }, [selectedUnit, activeBirdsStats]);
 
   // Projected Revenue for next 4 weeks on the basis of last 12 weeks
   const projectionRevenue = useMemo(() => {
@@ -2009,8 +1978,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         className={`grid gap-3.5 sm:gap-4 ${
           selectedType === 'Income'
             ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-            : selectedType === 'Expense'
-            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
             : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
         }`}
       >
@@ -2168,15 +2135,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               color="teal"
               badge={{ text: `${topExpenseCategory.percent}% of Expenses`, color: 'teal' }}
               subtext={`Rs. ${topExpenseCategory.amount.toLocaleString(undefined, { maximumFractionDigits: 1 })} (${topExpenseCategory.count.toLocaleString()} ${topExpenseCategory.count === 1 ? 'voucher' : 'vouchers'})`}
-            />
-            <StatCard
-              title="Per Bird Feed consumption"
-              value={perBirdFeedConsumption.intake}
-              icon={Wheat}
-              color="amber"
-              valueColor="text-amber-800"
-              badge={{ text: perBirdFeedConsumption.fcr, color: 'amber' }}
-              subtext={perBirdFeedConsumption.subtext}
             />
             <StatCard
               title="Average Voucher Amount"
