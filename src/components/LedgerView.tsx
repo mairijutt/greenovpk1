@@ -171,6 +171,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     credit: '0',
     notes: '',
   });
+  const [feedPricingDriver, setFeedPricingDriver] = useState<'debit' | 'rate'>('debit');
   const [formSaving, setFormSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -606,10 +607,13 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   // ---------- HANDLERS: FEED LEDGER ENTRY ----------
   const recalculateFeedAmounts = (
     next: typeof feedForm,
-    changedField?: 'qty' | 'rate' | 'debit' | 'entryType'
+    changedField?: 'qty' | 'rate' | 'debit' | 'entryType',
+    driverOverride?: 'debit' | 'rate'
   ) => {
     const qty = Math.max(0, Number(next.qty) || 0);
     const rate = Math.max(0, Number(next.rate) || 0);
+    const debitVal = Math.max(0, Number(next.debit) || 0);
+    const activeDriver = driverOverride || feedPricingDriver;
 
     if (next.entryType === 'payment') {
       return {
@@ -624,11 +628,52 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       };
     }
 
-    const total =
-      changedField === 'debit'
-        ? Math.max(0, Number(next.debit) || 0)
-        : Math.round(qty * rate);
+    if (changedField === 'debit') {
+      const computedRate =
+        qty > 0 && debitVal > 0 ? String(Number((debitVal / qty).toFixed(2))) : '';
+      return {
+        ...next,
+        entryType: 'credit_purchase' as FeedLedgerEntryType,
+        rate: computedRate,
+        amount: debitVal > 0 ? String(debitVal) : '',
+        discount: '0',
+        freight: '0',
+        addition: '0',
+        credit: '0',
+      };
+    }
 
+    if (changedField === 'rate') {
+      const total = Math.round(qty * rate);
+      return {
+        ...next,
+        entryType: 'credit_purchase' as FeedLedgerEntryType,
+        amount: total > 0 ? String(total) : '',
+        debit: total > 0 ? String(total) : '',
+        discount: '0',
+        freight: '0',
+        addition: '0',
+        credit: '0',
+      };
+    }
+
+    // When Qty changes (or switching back to credit_purchase): respect whichever field drives pricing
+    if (activeDriver === 'debit' && debitVal > 0) {
+      const computedRate = qty > 0 ? String(Number((debitVal / qty).toFixed(2))) : '';
+      return {
+        ...next,
+        entryType: 'credit_purchase' as FeedLedgerEntryType,
+        rate: computedRate,
+        amount: String(debitVal),
+        debit: String(debitVal),
+        discount: '0',
+        freight: '0',
+        addition: '0',
+        credit: '0',
+      };
+    }
+
+    const total = Math.round(qty * rate);
     return {
       ...next,
       entryType: 'credit_purchase' as FeedLedgerEntryType,
@@ -650,6 +695,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     const defaultFid = selectedUnit !== 'all' ? selectedUnit : matchedDist?.flockId || '10';
     setEditingFeedEntry(null);
     setFormError(null);
+    setFeedPricingDriver('debit');
     setFeedForm({
       entryType: 'credit_purchase',
       distributorId: defaultDistId,
@@ -675,9 +721,19 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const openEditFeedEntryModal = (entry: FeedLedgerEntry) => {
     setEditingFeedEntry(entry);
     setFormError(null);
+    setFeedPricingDriver('debit');
     const normalizedType: FeedLedgerEntryType =
       entry.entryType === 'payment' ? 'payment' : 'credit_purchase';
     const debitVal = normalizedType === 'payment' ? 0 : Number(entry.debit || entry.amount || 0);
+    const qtyNum = normalizedType === 'payment' ? 0 : Number(entry.qty || 0);
+    const derivedRate =
+      normalizedType === 'payment'
+        ? 0
+        : Number(entry.rate || 0) > 0
+        ? Number(entry.rate)
+        : qtyNum > 0 && debitVal > 0
+        ? Number((debitVal / qtyNum).toFixed(2))
+        : 0;
     setFeedForm({
       entryType: normalizedType,
       distributorId: entry.distributorId,
@@ -687,8 +743,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       vehicleNo: entry.vehicleNo || '',
       description: entry.description || '',
       subParty: '',
-      qty: normalizedType === 'payment' ? '0' : String(entry.qty || 0),
-      rate: normalizedType === 'payment' ? '0' : String(entry.rate || 0),
+      qty: normalizedType === 'payment' ? '0' : String(qtyNum),
+      rate: normalizedType === 'payment' ? '0' : String(derivedRate),
       amount: normalizedType === 'payment' ? '0' : String(debitVal),
       discount: '0',
       freight: '0',
@@ -729,6 +785,15 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
     setFormSaving(true);
     setFormError(null);
+    const qtyVal = isPayment ? 0 : Math.max(0, Number(feedForm.qty) || 0);
+    const rateVal = isPayment
+      ? 0
+      : Math.max(
+          0,
+          Number(feedForm.rate) ||
+            (qtyVal > 0 && debit > 0 ? Number((debit / qtyVal).toFixed(2)) : 0)
+        );
+
     try {
       const payload = {
         distributorId: dist.id,
@@ -742,8 +807,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         paymentBasis,
         description: feedForm.description.trim(),
         subParty: '',
-        qty: isPayment ? 0 : Math.max(0, Number(feedForm.qty) || 0),
-        rate: isPayment ? 0 : Math.max(0, Number(feedForm.rate) || 0),
+        qty: qtyVal,
+        rate: rateVal,
         amount: isPayment ? 0 : debit,
         discount: 0,
         freight: 0,
@@ -2461,6 +2526,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       required
                       value={feedForm.qty}
                       onChange={(e) =>
@@ -2474,38 +2540,41 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Rate / Bag (Rs.) *
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      required
-                      value={feedForm.rate}
-                      onChange={(e) =>
-                        setFeedForm((p) =>
-                          recalculateFeedAmounts({ ...p, rate: e.target.value }, 'rate')
-                        )
-                      }
-                      placeholder="e.g. 6365"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
                       Total Credit Amount (Debit Rs.) *
                     </label>
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       required
                       value={feedForm.debit}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setFeedPricingDriver('debit');
                         setFeedForm((p) =>
-                          recalculateFeedAmounts({ ...p, debit: e.target.value }, 'debit')
-                        )
-                      }
-                      placeholder="Auto: Bags × Rate"
+                          recalculateFeedAmounts({ ...p, debit: e.target.value }, 'debit', 'debit')
+                        );
+                      }}
+                      placeholder="e.g. 1591250"
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Rate / Bag (Rs.)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={feedForm.rate}
+                      onChange={(e) => {
+                        setFeedPricingDriver('rate');
+                        setFeedForm((p) =>
+                          recalculateFeedAmounts({ ...p, rate: e.target.value }, 'rate', 'rate')
+                        );
+                      }}
+                      placeholder="Auto: Amount ÷ Bags"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
                     />
                   </div>
                 </div>
@@ -2517,6 +2586,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   <input
                     type="number"
                     min="1"
+                    step="any"
                     required
                     value={feedForm.credit}
                     onChange={(e) => setFeedForm((p) => ({ ...p, credit: e.target.value }))}
