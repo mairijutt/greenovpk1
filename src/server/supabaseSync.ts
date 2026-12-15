@@ -68,6 +68,39 @@ async function setMeta(key: string, value = '1') {
   );
 }
 
+async function enforcePublicSchemaSecurity(): Promise<void> {
+  await pool.query(`
+    DO $$
+    DECLARE
+      rec RECORD;
+    BEGIN
+      FOR rec IN
+        SELECT tablename
+        FROM pg_tables
+        WHERE schemaname = 'public'
+      LOOP
+        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', rec.tablename);
+        EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.%I FROM anon, authenticated, PUBLIC', rec.tablename);
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', 'deny_public_api_access', rec.tablename);
+        EXECUTE format(
+          'CREATE POLICY %I ON public.%I AS RESTRICTIVE FOR ALL TO anon, authenticated USING (false) WITH CHECK (false)',
+          'deny_public_api_access',
+          rec.tablename
+        );
+      END LOOP;
+    END $$;
+  `);
+
+  await pool.query(`
+    REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM anon, authenticated, PUBLIC;
+    REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated, PUBLIC;
+    REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated, PUBLIC;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated, PUBLIC;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated, PUBLIC;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
+  `);
+}
+
 async function runInitialization(): Promise<void> {
   // 1. Metadata & Additional Tables
   await pool.query(`
@@ -814,6 +847,16 @@ async function runInitialization(): Promise<void> {
     }
     await alignSequence('FeedLedger');
     await setMeta('feed_ledger_unit3_crystal_seeded_v1');
+  }
+
+  // 5. Database Security Hardening: enable RLS on every public table & revoke direct Data API grants
+  const unprotectedRes = await pool.query(
+    `SELECT COUNT(*)::int AS cnt FROM pg_tables WHERE schemaname = 'public' AND NOT rowsecurity`
+  );
+  const unprotectedCount = Number(unprotectedRes.rows[0]?.cnt ?? 0);
+  if (unprotectedCount > 0 || !(await hasMeta('rls_hardened_v1'))) {
+    await enforcePublicSchemaSecurity();
+    await setMeta('rls_hardened_v1');
   }
 }
 

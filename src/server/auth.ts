@@ -3,10 +3,14 @@ import { Request, Response, NextFunction } from 'express';
 import { pool } from '../db/index.ts';
 import { getRolePermissions, CanonicalRole, normalizeRole } from '../utils/permissions.ts';
 
+declare global {
+  var _greenovaAuthSecret: string | undefined;
+}
+
 const AUTH_SECRET =
   process.env.AUTH_SECRET ||
   process.env.JWT_SECRET ||
-  'greenova-enterprise-2026-hmac-signing-key-change-in-env';
+  (globalThis._greenovaAuthSecret ??= crypto.randomBytes(32).toString('hex'));
 
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 
