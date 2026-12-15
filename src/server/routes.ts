@@ -210,7 +210,7 @@ apiRouter.post(
       ]);
     }
 
-    const token = signAuthToken({
+    const token = await signAuthToken({
       id: dbUser.id,
       email: dbUser.email,
       role: dbUser.role,

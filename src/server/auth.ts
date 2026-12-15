@@ -5,14 +5,47 @@ import { getRolePermissions, CanonicalRole, normalizeRole } from '../utils/permi
 
 declare global {
   var _greenovaAuthSecret: string | undefined;
+  var _greenovaAuthSecretPromise: Promise<string> | undefined;
 }
 
-const AUTH_SECRET =
-  process.env.AUTH_SECRET ||
-  process.env.JWT_SECRET ||
-  (globalThis._greenovaAuthSecret ??= crypto.randomBytes(32).toString('hex'));
+const ENV_AUTH_SECRET =
+  process.env.AUTH_SECRET?.trim() || process.env.JWT_SECRET?.trim() || '';
+const AUTH_SECRET_META_KEY = 'auth_hmac_secret_v1';
+const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 365 * 10; // Persistent until explicit logout
 
-const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+export async function getAuthSecret(): Promise<string> {
+  if (globalThis._greenovaAuthSecret) return globalThis._greenovaAuthSecret;
+  if (!globalThis._greenovaAuthSecretPromise) {
+    globalThis._greenovaAuthSecretPromise = (async () => {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS public."AppMeta" (
+          key text PRIMARY KEY,
+          value text NOT NULL,
+          "updatedAt" timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+      const candidate = crypto.randomBytes(32).toString('hex');
+      await pool.query(
+        `INSERT INTO public."AppMeta" (key, value, "updatedAt")
+         VALUES ($1, $2, NOW())
+         ON CONFLICT (key) DO NOTHING`,
+        [AUTH_SECRET_META_KEY, candidate]
+      );
+      const res = await pool.query(
+        'SELECT value FROM public."AppMeta" WHERE key = $1 LIMIT 1',
+        [AUTH_SECRET_META_KEY]
+      );
+      const secret = String(res.rows[0]?.value || candidate);
+      globalThis._greenovaAuthSecret = secret;
+      return secret;
+    })().catch((err) => {
+      globalThis._greenovaAuthSecretPromise = undefined;
+      if (ENV_AUTH_SECRET) return ENV_AUTH_SECRET;
+      throw err;
+    });
+  }
+  return globalThis._greenovaAuthSecretPromise;
+}
 
 export interface AuthTokenPayload {
   sub: number;
@@ -71,12 +104,13 @@ export function verifyPassword(
   return { valid, needsRehash: valid };
 }
 
-export function signAuthToken(user: {
+export async function signAuthToken(user: {
   id: number;
   email: string;
   role: string;
   name: string;
-}): string {
+}): Promise<string> {
+  const secret = await getAuthSecret();
   const now = Date.now();
   const payload: AuthTokenPayload = {
     sub: user.id,
@@ -88,25 +122,36 @@ export function signAuthToken(user: {
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const signature = crypto
-    .createHmac('sha256', AUTH_SECRET)
+    .createHmac('sha256', secret)
     .update(encodedPayload)
     .digest('base64url');
   return `gov1.${encodedPayload}.${signature}`;
 }
 
-export function verifyAuthToken(token: string): AuthTokenPayload | null {
+function signatureMatches(encodedPayload: string, providedSig: string, secret: string): boolean {
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(encodedPayload)
+    .digest('base64url');
+  const a = Buffer.from(providedSig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export async function verifyAuthToken(token: string): Promise<AuthTokenPayload | null> {
   if (!token || !token.startsWith('gov1.')) return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [, encodedPayload, providedSig] = parts;
-  const expectedSig = crypto
-    .createHmac('sha256', AUTH_SECRET)
-    .update(encodedPayload)
-    .digest('base64url');
 
-  const a = Buffer.from(providedSig, 'utf8');
-  const b = Buffer.from(expectedSig, 'utf8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+  const dbSecret = await getAuthSecret();
+  const validWithDb = signatureMatches(encodedPayload, providedSig, dbSecret);
+  const validWithEnv =
+    !validWithDb && ENV_AUTH_SECRET
+      ? signatureMatches(encodedPayload, providedSig, ENV_AUTH_SECRET)
+      : false;
+
+  if (!validWithDb && !validWithEnv) {
     return null;
   }
 
@@ -144,7 +189,7 @@ export async function requireAuth(
       });
     }
 
-    const payload = verifyAuthToken(token);
+    const payload = await verifyAuthToken(token);
     if (!payload) {
       return res.status(401).json({
         message: 'Session expired or invalid. Please sign in again.',

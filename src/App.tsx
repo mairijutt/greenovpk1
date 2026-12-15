@@ -2624,10 +2624,10 @@ export default function App() {
               setPartners([]);
               setPartnerLedger([]);
             }
-            setCurrentUser(profile);
             try {
               localStorage.setItem('greenova_user', JSON.stringify(profile));
             } catch (e) {}
+            setCurrentUser(profile);
             const requestedTab = currentTab && currentTab !== 'dashboard' ? currentTab : 'dashboard';
             const targetTab = loginPerms.canAccessTab(requestedTab) ? requestedTab : 'dashboard';
             setCurrentTab(targetTab);
